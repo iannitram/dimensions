@@ -243,8 +243,10 @@ pub fn set(
 /// Returns the launch-time environment entries that hand `key`'s saved depth and record path to
 /// the running route, materializing a default record on first launch.
 ///
-/// Best-effort: if the record cannot be written, the path and clamped depth are still returned so a
-/// launch is never blocked by a control-record I/O error.
+/// Proton titles (`Steam` / `Epic`) receive the record's Wine `Z:` path; native Linux titles
+/// (`Native`) receive the direct POSIX path. Best-effort: if the record cannot be written, the
+/// path and clamped depth are still returned so a launch is never blocked by a control-record I/O
+/// error.
 pub fn launch_env(
     paths: &EnginePaths,
     key: &StoreKey,
@@ -255,8 +257,12 @@ pub fn launch_env(
     if !path.exists() {
         let _ = write(&path, &record);
     }
+    let control_path = match key {
+        StoreKey::Native(_) => path.to_string_lossy().into_owned(),
+        StoreKey::Steam(_) | StoreKey::Epic(_) => wine_path(&path),
+    };
     vec![
-        (LIVE_CONTROL_ENV.to_string(), wine_path(&path)),
+        (LIVE_CONTROL_ENV.to_string(), control_path),
         (LIVE_DEPTH_ENV.to_string(), record.depth.to_string()),
     ]
 }
@@ -390,5 +396,32 @@ mod tests {
         assert_eq!(parse("not our header\ndepth\t5\n"), LiveControl::new(0));
         let record = parse("flat3d-live 1\ndepth\tbad\nseq\tnot-a-number\n");
         assert_eq!(record, LiveControl::new(0));
+    }
+
+    #[test]
+    fn native_launch_env_uses_posix_path() {
+        let root = scratch("native-env");
+        let mut env = std::collections::BTreeMap::new();
+        env.insert("HOME".to_string(), root.to_string_lossy().into_owned());
+        let paths = EnginePaths::from_env(&env, 1000).unwrap();
+        let range = DepthRange {
+            min: 0,
+            max: 100,
+            default: 50,
+        };
+        let native_env = launch_env(&paths, &StoreKey::Native("acnh-universal".into()), &range);
+        let control = &native_env[0].1;
+        assert!(
+            control.starts_with('/') && control.ends_with("native-acnh-universal.txt"),
+            "expected POSIX path, got {control}"
+        );
+        assert_eq!(native_env[1].1, "50");
+
+        let steam_env = launch_env(&paths, &StoreKey::Steam(3768760), &range);
+        assert!(
+            steam_env[0].1.starts_with("Z:\\"),
+            "expected Wine Z: path for Steam, got {}",
+            steam_env[0].1
+        );
     }
 }

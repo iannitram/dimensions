@@ -62,6 +62,8 @@ pub mod geo11;
 pub mod glacier;
 /// Mafia: The Old Country (UE5 DX12) `dxgi.dll` stereo emulation proxy and `flat3d-mafia.ini` staging.
 pub mod mafia;
+/// Standalone native Linux ports with built-in Full-SBS stereo (`route: native`, e.g. `ACNH-Universal`).
+pub mod native;
 /// Marvel's Spider-Man 2 (`sm2vr-sbs`) OpenXR-free `version.dll` proxy and `sm2vr-sbs.ini` staging.
 pub mod sm2vr;
 /// UEVR Unreal Engine 4/5 injector staging (`config.txt`, `PROTON_REMOTE_DEBUG_CMD`, `Z:\` DLL paths).
@@ -131,7 +133,7 @@ pub trait RouteHandler: Sync {
 }
 
 /// Built-in stereo route handlers registered in the engine (`uevr`, `geo11`, `aw2`, `sm2vr-sbs`,
-/// `decima`, `glacier`, `ac7-sbs`, `mafia`, `alters`).
+/// `decima`, `glacier`, `ac7-sbs`, `mafia`, `alters`, `native`).
 pub const ROUTES: &[&dyn RouteHandler] = &[
     &uevr::ROUTE,
     &geo11::ROUTE,
@@ -142,6 +144,7 @@ pub const ROUTES: &[&dyn RouteHandler] = &[
     &ac7::ROUTE,
     &mafia::ROUTE,
     &alters::ROUTE,
+    &native::ROUTE,
 ];
 
 /// Looks up a [`RouteHandler`] by exact `id` inside a caller-supplied `routes` slice.

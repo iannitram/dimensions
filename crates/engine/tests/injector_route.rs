@@ -35,6 +35,7 @@ fn registered_routes_resolve_by_exact_id_only() {
             "ac7-sbs",
             "mafia",
             "alters",
+            "native",
         ]
     );
     for id in [
@@ -47,6 +48,7 @@ fn registered_routes_resolve_by_exact_id_only() {
         "ac7-sbs",
         "mafia",
         "alters",
+        "native",
     ] {
         assert_eq!(find_route(id).map(|r| r.id()), Some(id));
     }
@@ -85,6 +87,7 @@ fn a_safe_works_now_recipe_with_an_exact_route_is_injectable() {
         "ac7-sbs",
         "mafia",
         "alters",
+        "native",
     ] {
         assert_eq!(
             check_injectable(&recipe(Some(id), "any description", "works-now", "yes")),
