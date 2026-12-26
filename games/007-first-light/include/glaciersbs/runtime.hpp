@@ -52,7 +52,7 @@ struct GlacierConfig {
      *            along its right vector (restored after the pass); 6 = stereo pair: left/right eye passes at
      *            -/+ IPD/2 with an off-axis projection (convergence_m) into eye_width x eye_height targets.
      */
-    std::uint32_t gate_stage = 0U;
+    std::uint32_t gate_stage = 6U;
     /** @brief Eye-1 shift in metres used only by gate step 3 (smoke test; default 0.30). */
     float smoke_shift_m = 0.30f;
     /** @brief Two-pass debug only: D3D12 state the extra-pass texture is in at Present (default RENDER_TARGET). */
@@ -66,19 +66,19 @@ struct GlacierConfig {
     /** @brief Stage 6 test: skip the normal pass's scene traversal (the HUD-only frame experiment). */
     bool skip_normal_scene = false;
     /** @brief Stage 6: the game's normal pass renders the left eye (camera at -IPD/2), one extra pass the right eye. */
-    bool main_is_left = false;
+    bool main_is_left = true;
     /** @brief With main_is_left, what the right half shows over the right eye: 0 = the UI target (as before),
-     *  1 = nothing (no HUD), 2 = the UI cut out of the game's frame where it differs from the HUD-less colour that
-     *  the game hands to FidelityFX frame generation, 3 = debug: the UI target's alpha, 4 = debug: the HUD-less colour. */
-    std::uint32_t right_ui = 0U;
-    /** @brief Resize the game window to sbs_width x sbs_height on a monitor that large (off: leave it to the game). */
+     *  1 = nothing (no HUD), 2 = the UI cut out of the game's frame where it differs from the HUD-less colour copy
+     *  taken before the first DrawUI draw, 3 = debug: the UI target's alpha, 4 = debug: the HUD-less colour. */
+    std::uint32_t right_ui = 2U;
+    /** @brief Resize the game window to the SBS monitor size (off: leave it to the game). */
     bool sbs_window = true;
-    /** @brief Tell the game an sbs_width x sbs_height window or monitor is eye_width x eye_height (16:9 render). */
-    bool spoof_eye_size = false;
-    /** @brief With spoof_eye_size: the real swapchain is sbs_width x sbs_height; the game is handed eye-size textures
+    /** @brief Tell the game an SBS-sized window or monitor is eye_width x eye_height (16:9 render). */
+    bool spoof_eye_size = true;
+    /** @brief With spoof_eye_size: the real swapchain matches the SBS display; the game is handed eye-size textures
      *  of ours as its back buffers (GetBuffer, GetDesc, ResizeBuffers wrapped), and Present draws each eye at full
      *  size into the real one. */
-    bool own_sbs = false;
+    bool own_sbs = true;
     /** @brief With skip_normal_scene: hand back a zeroed traversal result instead of the last real one. */
     bool skip_rect_zero = false;
     /** @brief With skip_normal_scene: run the normal pass with the camera lifted this many metres instead (0 = skip). */
@@ -86,13 +86,13 @@ struct GlacierConfig {
     /** @brief Stage 6: draw the eye pair over the backbuffer (0 shows the game's own frame). */
     bool pair_composite = true;
     /** @brief Stage 6: composite with a pixel shader (eye + HUD layer) instead of plain copies. */
-    bool composite_shader = false;
+    bool composite_shader = true;
     /** @brief Stage 6 TAA test: set view byte +0xab during the eye passes. */
     bool eye_view_reset = false;
     /** @brief Stage 6: per-eye ZRenderView clones (0 off, 1 copy every frame, 2 copy once and keep). */
     std::uint32_t eye_view_clone = 0U;
     /** @brief Stage 6: when Present comes twice per frame on one back buffer index, composite only on the second. */
-    bool composite_repeat_only = false;
+    bool composite_repeat_only = true;
     /** @brief Hook depth-stencil view creation and depth clears (clear counts in the frame-rate log). */
     bool depth_clear_hooks = false;
     /** @brief With skip_normal_scene: clear depth targets of hud_depth_w x hud_depth_h to hud_depth_value. */
@@ -108,10 +108,10 @@ struct GlacierConfig {
     std::uint32_t skip_ui_min_count = 0U;
     /** @brief Only those without a depth buffer bound. */
     bool skip_ui_min_count_no_depth = false;
-    /** @brief Draw probe: hook pipeline creation, render targets and draws; log draws per pixel shader hash. */
-    bool draw_probe = false;
-    /** @brief Draw probe statistics and logs (off = only the skip rules run, for frame-rate runs). */
-    bool draw_stats = true;
+    /** @brief Draw probe: lightweight DrawUI target discovery and before-UI copy (full PSO/stats only if draw_stats=1). */
+    bool draw_probe = true;
+    /** @brief Draw probe statistics and logs (off by default for production FPS). */
+    bool draw_stats = false;
     /** @brief Draw probe: the target size whose draws are listed one by one. */
     std::uint32_t draw_log_w = 1920U;
     std::uint32_t draw_log_h = 1200U;
@@ -247,6 +247,15 @@ void PollLiveControl() noexcept;
 
 /** @brief Stage 6: convergence as an image shift per eye in pixels (left eye moves left, right eye right). */
 [[nodiscard]] int StereoConvergenceShiftPx() noexcept;
+
+/** @brief Stage 6: convergence as a normalized per-eye horizontal UV shift (0.0 when flat). */
+[[nodiscard]] float StereoConvergenceShiftUv() noexcept;
+
+/** @brief Effective eye separation in metres after applying F8 toggle and M41 live control (0.0 when flat). */
+[[nodiscard]] float EffectiveStereoSeparationMetres() noexcept;
+
+/** @brief Monotonic sequence incremented each time Stage 6 records a fresh extra eye pass. */
+[[nodiscard]] std::uint64_t StereoEyePassSeq() noexcept;
 
 /** @brief Test input for live runs without focus: hold `vk` (0 = release) on the DI keyboard and GetAsyncKeyState. */
 void SetInjectedTestKey(UINT vk) noexcept;
