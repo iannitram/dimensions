@@ -53,6 +53,16 @@ namespace glaciersbs::detour {
                                  const char* func_name,
                                  void* replacement,
                                  void** original_out) noexcept;
+
+/**
+ * @brief Hooks an ordinal-imported function (`dll_name` -> `ordinal`) inside `module_handle`'s
+ *        PE64 Import Address Table (IAT), storing the prior function pointer in `*original_out`.
+ */
+[[nodiscard]] bool HookModuleIatByOrdinal(HMODULE module_handle,
+                                          const char* dll_name,
+                                          std::uint16_t ordinal,
+                                          void* replacement,
+                                          void** original_out) noexcept;
 #endif
 
 /**

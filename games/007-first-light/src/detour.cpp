@@ -405,6 +405,91 @@ bool HookModuleIat(HMODULE module_handle,
     return false;
 }
 
+bool HookModuleIatByOrdinal(HMODULE module_handle,
+                            const char* dll_name,
+                            std::uint16_t ordinal,
+                            void* replacement,
+                            void** original_out) noexcept {
+    if (module_handle == nullptr || dll_name == nullptr || ordinal == 0U ||
+        replacement == nullptr || original_out == nullptr) {
+        return false;
+    }
+
+    const auto base = reinterpret_cast<std::uintptr_t>(module_handle);
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0) {
+        return false;
+    }
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(
+        base + static_cast<std::size_t>(dos->e_lfanew));
+    if (nt->Signature != IMAGE_NT_SIGNATURE) {
+        return false;
+    }
+
+    const IMAGE_DATA_DIRECTORY& dir =
+        nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (dir.VirtualAddress == 0 || dir.Size == 0) {
+        return false;
+    }
+
+    const auto* desc =
+        reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + dir.VirtualAddress);
+    for (; desc->Name != 0; ++desc) {
+        const auto* imported_dll = reinterpret_cast<const char*>(base + desc->Name);
+        if (_stricmp(imported_dll, dll_name) != 0) {
+            continue;
+        }
+        if (desc->OriginalFirstThunk == 0 || desc->FirstThunk == 0) {
+            continue;
+        }
+
+        const auto* orig_thunk =
+            reinterpret_cast<const IMAGE_THUNK_DATA64*>(base + desc->OriginalFirstThunk);
+        auto* iat_thunk = reinterpret_cast<IMAGE_THUNK_DATA64*>(base + desc->FirstThunk);
+
+        for (; orig_thunk->u1.AddressOfData != 0; ++orig_thunk, ++iat_thunk) {
+            if (!IMAGE_SNAP_BY_ORDINAL64(orig_thunk->u1.Ordinal)) {
+                continue;
+            }
+            if (static_cast<std::uint16_t>(IMAGE_ORDINAL64(orig_thunk->u1.Ordinal)) != ordinal) {
+                continue;
+            }
+
+            auto** slot = reinterpret_cast<void**>(&iat_thunk->u1.Function);
+            AcquireSRWLockExclusive(&g_lock);
+            for (std::size_t i = 0; i < g_iat_count; ++i) {
+                if (g_iat_patches[i].thunk_addr == slot) {
+                    if (*original_out == nullptr) {
+                        *original_out = g_iat_patches[i].original;
+                    }
+                    ReleaseSRWLockExclusive(&g_lock);
+                    return true;
+                }
+            }
+
+            DWORD old_prot = 0;
+            if (!VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &old_prot)) {
+                ReleaseSRWLockExclusive(&g_lock);
+                return false;
+            }
+            void* prev = *slot;
+            if (*original_out == nullptr) {
+                *original_out = prev;
+            }
+            *slot = replacement;
+            DWORD dummy = 0;
+            VirtualProtect(slot, sizeof(void*), old_prot, &dummy);
+
+            if (g_iat_count < g_iat_patches.size()) {
+                g_iat_patches[g_iat_count++] = IatPatch{slot, prev};
+            }
+            ReleaseSRWLockExclusive(&g_lock);
+            return true;
+        }
+    }
+    return false;
+}
+
 void Shutdown() noexcept {
     AcquireSRWLockExclusive(&g_lock);
 

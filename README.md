@@ -6,7 +6,7 @@ Play installed single-player PC games in **true stereoscopic 3D** — two real c
 
 - **SteamOS platform, desktop app, and Game Mode plugin are live:** A stateless Rust engine (`flat3d-inject` and `flat3d-run`), an `iced` Desktop Mode companion app (`flat3d-app`, packaged as an AppImage), and a SteamOS Game Mode **Decky Loader** Quick Access Menu plugin are built and running on hardware.
 - **Live in-game 3D controls (M41, ruling 79):** Both the desktop app and the Decky QAM panel drive a live 3DS-style stereo depth slider (`0..100`) and 2D/3D toggle while a game is running, without restarting the game.
-- **Two games supported and verified end-to-end (`works-now`):** **Marvel's Spider-Man 2** and **DEATH STRANDING 2: ON THE BEACH** are verified live in Full-SBS 3D on hardware. Six more titles are actively running stereo in polish, with the next wave of Unreal Engine 4/5 and custom-engine titles queued up.
+- **Three games supported and verified end-to-end (`works-now`):** **Marvel's Spider-Man 2**, **DEATH STRANDING 2: ON THE BEACH**, and **007 First Light** are verified live in Full-SBS 3D on hardware. Five more titles are actively running stereo in polish, with the next wave of Unreal Engine 4/5 and custom-engine titles queued up.
 
 ## Goals and ground rules
 
@@ -37,12 +37,12 @@ See [SPEC.md](SPEC.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/notes/DECISION
 |---|---|---|---|
 | **Marvel's Spider-Man 2** | Insomniac Engine (DX12) | `sm2vr-sbs` (`version.dll` fork of SM2VR + HEROVR zero-RVA TAA + DX12 Full-SBS compositor) | Two real eye views/frame at **49–54 real fps** (UI-only primary `SubmitScene` + 2-tap UI blend), per-eye Halton(2,3) TAA, `16:9` aspect spoofing (including scaled KDE Xwayland desktops), full Coherent Gameface HUD, FNSM Phone, World Map, Suits, and Pause menus in both eyes, live depth slider |
 | **DEATH STRANDING 2: ON THE BEACH** | Decima (DX12) | `decima` (`version.dll` dual-viewport two-view hook + DX12 Full-SBS UI & non-stereo compositor) | Two real eye views/frame at **30.5–37.0 real fps** (`render_scale = 0.75` + spatial SMAA 1x, zero lowered game settings), `86` unique Ruling-52 sites (`61` patches) for full-parity lighting, shadows, volumetric clouds/fog, stencil highlights, and camera-lens raindrops, `0 px`-disparity HUD, side-by-side opening logos/menus/Bink movies, and live flat toggle |
+| **007 First Light** | IO Interactive Glacier (DX12) | `glacier` (`Retail/dinput8.dll` two-view Stage 6 hook + `own_sbs` DX12 Full-SBS compositor) | Two real eye views/frame at **44.2–46.1 real fps** in gameplay (`106–114` real fps in title/menus; `80.9` real fps in live flat mode), exact `16:9` aspect spoofing including fractional-scaled Wayland/Xwayland desktops, lightweight `DrawUI` diff HUD at `0 px` disparity, seamless `x = 1920` convergence zoom, offline network guard, and live M41 depth / `F8` toggle |
 
 ### In progress (stereo running, in active polish)
 
 | Game | Engine / API | Current status & remaining polish |
 |---|---|---|
-| **007 First Light** | IO Interactive Glacier (DX12) | Dormant Glacier VR-device `stereo3d` proxy running native two-view `3840x1080` Full-SBS with `16:9` aspect spoofing and dual-eye HUD; remaining visual and end-to-end session polish in progress |
 | **The Alters** | Unreal Engine 5.5 (DX12) | UE5 `-emulatestereo` + custom `dxgi.dll` camera & D3D12 per-eye HUD replay running live game FOV, symmetric IPD, and off-axis convergence; undergoing final end-to-end session polish |
 | **Mafia: The Old Country** | Unreal Engine 5 (DX12) | Full-SBS UE5 stereo emulation with live camera FOV, off-axis convergence, and D3D12 per-eye HUD replay running; hardening PE pattern gating, live-control polling, and D3D12 HUD descriptor lifetimes |
 | **Alan Wake 2** | Remedy Northlight (DX12) | Same-frame two-view `renderWorld` Full-SBS stereo running at 30+ real fps (FSR Quality) with per-eye temporal reset and dual-eye Coherent Gameface HUD + pause menu; finishing live-action Bink FMV verification, Epic SteamOS launcher discovery, and final chapter sign-off |

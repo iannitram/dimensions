@@ -246,7 +246,7 @@ void LoadIniConfig() {
     if (g_config.own_sbs) g_config.spoof_eye_size = true;
 
     Log("config: loaded ipd_mm=%.2f (%.4f m) checked_build=%s offline=%d sbs=%ux%u eye=%ux%u "
-        "gate_stage=%u smoke_shift_m=%.3f",
+        "gate_stage=%u main_is_left=%d own_sbs=%d right_ui=%u shader=%d repeat_only=%d draw_probe=%d draw_stats=%d",
         g_config.ipd_mm,
         g_config.ipd_metres(),
         g_config.checked_build.c_str(),
@@ -256,7 +256,13 @@ void LoadIniConfig() {
         g_config.eye_width,
         g_config.eye_height,
         g_config.gate_stage,
-        g_config.smoke_shift_m);
+        g_config.main_is_left ? 1 : 0,
+        g_config.own_sbs ? 1 : 0,
+        g_config.right_ui,
+        g_config.composite_shader ? 1 : 0,
+        g_config.composite_repeat_only ? 1 : 0,
+        g_config.draw_probe ? 1 : 0,
+        g_config.draw_stats ? 1 : 0);
 }
 
 BOOL CALLBACK LoadRealDinput8Callback(PINIT_ONCE /*once*/, PVOID /*param*/, PVOID* /*ctx*/) {
@@ -300,16 +306,19 @@ BOOL CALLBACK InitializeGlacierPluginCallback(PINIT_ONCE /*once*/,
 }
 
 DWORD WINAPI EarlyInitThread(LPVOID) {
-    // Only the flag is read here; the full ini is loaded by the init callback.
+    // Arm hooks as soon as the loader lock releases so DXGI/Win32 aspect spoofing, own_sbs, and
+    // lightweight DrawUI capture are in place before the engine creates its D3D12 device and
+    // swapchain. Honour an explicit `early_init=0` override for diagnostics.
     const std::wstring path = g_retail_dir + kConfigFileName;
     FILE* f = _wfopen(path.c_str(), L"rb");
-    if (f == nullptr) return 0;
-    char buf[4096]{};
-    const std::size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
-    std::fclose(f);
-    buf[n] = '\0';
-    if (std::strstr(buf, "early_init=1") == nullptr) return 0;
-    Log("init: early_init=1, arming hooks from the attach thread");
+    if (f != nullptr) {
+        char buf[4096]{};
+        const std::size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
+        std::fclose(f);
+        buf[n] = '\0';
+        if (std::strstr(buf, "early_init=0") != nullptr) return 0;
+    }
+    Log("init: early_init active, arming hooks from attach thread");
     InitOnceExecuteOnce(&g_plugin_init_once, InitializeGlacierPluginCallback, nullptr, nullptr);
     return 0;
 }

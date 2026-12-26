@@ -36,7 +36,7 @@ stereo-api: dx12
 stereo-mod: https://github.com/OrfeasZ/ZKntSDK
 stereo-free: yes
 stereo-safe: yes
-stereo-checked: 2026-12-17
+stereo-checked: 2026-12-26
 # Live depth slider (3DS style; 0 is flat) for the per-game control record (M41, ruling 79)
 depth-min: 0
 depth-max: 100

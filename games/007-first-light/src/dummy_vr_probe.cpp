@@ -69,7 +69,7 @@ using DummyActivateFn = bool(__fastcall*)(void* dummy);
 using DummyDeactivateFn = void(__fastcall*)(void* dummy);
 using DummyIsHmdPresentFn = std::uint8_t(__fastcall*)(const void* dummy);
 
-// WinSock function signatures (`ws2_32.dll`).
+// WinSock / WinHTTP function signatures (`ws2_32.dll`, `winhttp.dll`).
 using WinsockConnectFn = int(WSAAPI*)(SOCKET s, const sockaddr* name, int namelen);
 using WinsockWsaConnectFn = int(WSAAPI*)(SOCKET s,
                                          const sockaddr* name,
@@ -78,6 +78,8 @@ using WinsockWsaConnectFn = int(WSAAPI*)(SOCKET s,
                                          LPWSABUF lpCalleeData,
                                          LPQOS lpSQOS,
                                          LPQOS lpGQOS);
+using WinHttpConnectFn = void*(WINAPI*)(void* hSession, const wchar_t* pswzServerName, std::uint16_t nServerPort,
+                                        DWORD dwReserved);
 
 hooks::ResolvedGlacierHooks g_resolved{};
 
@@ -91,6 +93,8 @@ std::atomic<std::uint32_t> g_vr_option_log_count{0};
 
 WinsockConnectFn g_orig_connect = nullptr;
 WinsockWsaConnectFn g_orig_wsaconnect = nullptr;
+WinHttpConnectFn g_orig_winhttp_connect = nullptr;
+std::atomic<std::uint64_t> g_eye_pass_seq{0};
 
 std::atomic<void*> g_captured_dummy{nullptr};
 std::atomic<bool> g_dummy_initialized{false};
@@ -250,6 +254,29 @@ int WSAAPI HookedWSAConnect(SOCKET s,
         return SOCKET_ERROR;
     }
     return g_orig_wsaconnect(s, name, namelen, lpCallerData, lpCalleeData, lpSQOS, lpGQOS);
+}
+
+[[nodiscard]] bool IsLoopbackHostnameW(const wchar_t* host) noexcept {
+    if (host == nullptr || host[0] == L'\0') {
+        return true;
+    }
+    return _wcsicmp(host, L"localhost") == 0 || std::wcscmp(host, L"127.0.0.1") == 0 ||
+           std::wcscmp(host, L"::1") == 0;
+}
+
+void* WINAPI HookedWinHttpConnect(void* hSession,
+                                  const wchar_t* pswzServerName,
+                                  std::uint16_t nServerPort,
+                                  DWORD dwReserved) {
+    if (!IsLoopbackHostnameW(pswzServerName)) {
+        const std::uint32_t n = g_blocked_net_calls.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (n <= 4U) {
+            Log("offline-guard: refused outbound WinHttpConnect #%u -> ERROR_WINHTTP_CANNOT_CONNECT", n);
+        }
+        SetLastError(12029UL);  // ERROR_WINHTTP_CANNOT_CONNECT (decimal per Ruling-52 hex literal check)
+        return nullptr;
+    }
+    return g_orig_winhttp_connect(hSession, pswzServerName, nServerPort, dwReserved);
 }
 
 // ---------------------------------------------------------------------------
@@ -983,32 +1010,36 @@ void* __fastcall HookedSceneViewSetup(void* out_rect, void* arg2, void* viewport
             // Stereo pair: left eye, right eye (both extra passes into the swapchain's two textures), then the
             // game's normal pass last (it still feeds the HUD and post on the main destination).
             // main_is_left: the game's own (normal) pass is the left eye, so only the right eye is an extra pass.
-            for (int eye = ActiveConfig().main_is_left ? 1 : 0; eye < 2; ++eye) {
-                t_two_pass = 1;
-                t_eye = eye;
-                void* eye_view = render_view;
-                // eye_view_clone: each eye renders with its own persistent copy of the ZRenderView, so anything the
-                // engine keeps per view (temporal history, previous-frame state) stays per eye.
-                // 1 = copy the main view into the clone every frame; 2 = copy once, then keep the clone's own state.
-                // Mode 2 crashes after a level load (the view holds per-level pointers); mode 1 is stable.
-                const std::uint32_t mode = ActiveConfig().eye_view_clone;
-                if (mode != 0U) {
-                    if (g_eye_view[eye] == nullptr) {
-                        g_eye_view[eye] = VirtualAlloc(nullptr, kViewCloneBytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-                        g_eye_view_init[eye] = false;
-                        Log("stereo: eye %d view clone %p (copy of %p, 0x%zx bytes, mode %u)", eye, g_eye_view[eye],
-                            render_view, kViewCloneBytes, mode);
-                    }
-                    if (g_eye_view[eye] != nullptr) {
-                        if (mode == 1U || !g_eye_view_init[eye]) {
-                            std::memcpy(g_eye_view[eye], render_view, kViewCloneBytes);
-                            g_eye_view_init[eye] = true;
+            // When live depth is 0 or F8 toggled flat mode, skip the extra eye pass altogether for full mono FPS.
+            const float eff_sep = EffectiveStereoSeparationMetres();
+            if (eff_sep > 0.0001f) {
+                for (int eye = ActiveConfig().main_is_left ? 1 : 0; eye < 2; ++eye) {
+                    t_two_pass = 1;
+                    t_eye = eye;
+                    void* eye_view = render_view;
+                    // eye_view_clone: each eye renders with its own persistent copy of the ZRenderView, so anything the
+                    // engine keeps per view (temporal history, previous-frame state) stays per eye.
+                    // 1 = copy the main view into the clone every frame; 2 = copy once, then keep the clone's own state.
+                    // Mode 2 crashes after a level load (the view holds per-level pointers); mode 1 is stable.
+                    const std::uint32_t mode = ActiveConfig().eye_view_clone;
+                    if (mode != 0U) {
+                        if (g_eye_view[eye] == nullptr) {
+                            g_eye_view[eye] = VirtualAlloc(nullptr, kViewCloneBytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+                            g_eye_view_init[eye] = false;
+                            Log("stereo: eye %d view clone %p (copy of %p, 0x%zx bytes, mode %u)", eye, g_eye_view[eye],
+                                render_view, kViewCloneBytes, mode);
                         }
-                        eye_view = g_eye_view[eye];
+                        if (g_eye_view[eye] != nullptr) {
+                            if (mode == 1U || !g_eye_view_init[eye]) {
+                                std::memcpy(g_eye_view[eye], render_view, kViewCloneBytes);
+                                g_eye_view_init[eye] = true;
+                            }
+                            eye_view = g_eye_view[eye];
+                        }
                     }
+                    g_orig_scene_view_setup(out_rect, arg2, viewport, camera, arg5, eye_view, flags, arg8, bind_dest,
+                                            arg10);
                 }
-                g_orig_scene_view_setup(out_rect, arg2, viewport, camera, arg5, eye_view, flags, arg8, bind_dest,
-                                        arg10);
             }
             t_two_pass = 2;
             r2 = g_orig_scene_view_setup(out_rect, arg2, viewport, camera, arg5, render_view, flags, arg8, bind_dest,
@@ -1078,7 +1109,10 @@ std::uintptr_t ExtraPassTraverse(void* arg1, void* arg2, void* camera, void* arg
     WriteField<std::uint32_t>(render_view, hooks::kOffsetRenderViewWidth, Rd<std::uint32_t>(tex + hooks::kOffsetTextureWidth));
     WriteField<std::uint32_t>(render_view, hooks::kOffsetRenderViewHeight, Rd<std::uint32_t>(tex + hooks::kOffsetTextureHeight));
     g_extra_pass_tex.store(reinterpret_cast<void*>(tex), std::memory_order_release);
-    if (GateStage() >= 6U) g_eye_tex[t_eye & 1].store(reinterpret_cast<void*>(tex), std::memory_order_release);
+    if (GateStage() >= 6U) {
+        g_eye_tex[t_eye & 1].store(reinterpret_cast<void*>(tex), std::memory_order_release);
+        g_eye_pass_seq.fetch_add(1, std::memory_order_release);
+    }
 
     float* pos = nullptr;
     float saved[3]{};
@@ -1093,8 +1127,8 @@ std::uintptr_t ExtraPassTraverse(void* arg1, void* arg2, void* camera, void* arg
         const float rx = 1.0f - 2.0f * (q[1] * q[1] + q[2] * q[2]);
         const float ry = 2.0f * (q[0] * q[1] - q[3] * q[2]);
         const float rz = 2.0f * (q[0] * q[2] + q[3] * q[1]);
-        // Stage 5: one sideways move by smoke_shift_m. Stage 6: left eye -IPD/2, right eye +IPD/2.
-        const float half_ipd = ActiveConfig().ipd_metres() * 0.5f;
+        // Stage 5: one sideways move by smoke_shift_m. Stage 6: left eye -IPD/2, right eye +IPD/2 (M41 + F8 aware).
+        const float half_ipd = EffectiveStereoSeparationMetres() * 0.5f;
         const float d = GateStage() >= 6U ? (t_eye == 0 ? -half_ipd : half_ipd) : ActiveConfig().smoke_shift_m;
         pos = reinterpret_cast<float*>(const_cast<std::uint8_t*>(entry) + hooks::kOffsetSpatialPos);
         std::memcpy(saved, pos, sizeof(saved));
@@ -1120,7 +1154,7 @@ std::uintptr_t ExtraPassTraverse(void* arg1, void* arg2, void* camera, void* arg
     float* proj = nullptr;
     float saved_proj[16]{};
     if (GateStage() >= 6U && camera != nullptr) {
-        const float half_ipd = ActiveConfig().ipd_metres() * 0.5f;
+        const float half_ipd = EffectiveStereoSeparationMetres() * 0.5f;
         const float e = t_eye == 0 ? -half_ipd : half_ipd;
         const float c = ActiveConfig().convergence_m;
         proj = reinterpret_cast<float*>(static_cast<std::uint8_t*>(camera) + hooks::kOffsetCameraProjection);
@@ -1162,6 +1196,10 @@ std::uintptr_t __fastcall HookedSceneTraverse(void* arg1, void* arg2, void* came
         camera != nullptr && g_spatial_table != nullptr && *g_spatial_table != nullptr) {
         // The normal pass renders the left eye: its camera moves by -IPD/2 along camera right for this traversal
         // only. Everything the game derives from its main view (world-space UI, visibility) stays the game's own.
+        const float sep_m = EffectiveStereoSeparationMetres();
+        if (sep_m <= 0.0001f) {
+            return g_orig_scene_traverse(arg1, arg2, camera, arg4, render_view);
+        }
         const auto idx = static_cast<std::int64_t>(Rd<std::int32_t>(reinterpret_cast<std::uintptr_t>(camera) +
                                                                     hooks::kOffsetCameraSpatialIndex));
         const std::uint8_t* entry = *g_spatial_table + idx * 64;
@@ -1170,7 +1208,7 @@ std::uintptr_t __fastcall HookedSceneTraverse(void* arg1, void* arg2, void* came
         const float rx = 1.0f - 2.0f * (q[1] * q[1] + q[2] * q[2]);
         const float ry = 2.0f * (q[0] * q[1] - q[3] * q[2]);
         const float rz = 2.0f * (q[0] * q[2] + q[3] * q[1]);
-        const float d = -ActiveConfig().ipd_metres() * 0.5f;
+        const float d = -sep_m * 0.5f;
         auto* pos = reinterpret_cast<float*>(const_cast<std::uint8_t*>(entry) + hooks::kOffsetSpatialPos);
         float saved[3];
         std::memcpy(saved, pos, sizeof(saved));
@@ -1714,14 +1752,33 @@ std::uint32_t StereoFrameStats(float cam[7]) noexcept {
     return g_eye_passes.exchange(0, std::memory_order_relaxed);
 }
 
-int StereoConvergenceShiftPx() noexcept {
-    // Off-axis shift as an image shift: a point at convergence_m gets zero disparity when each eye's image moves
-    // by m00 * (IPD/2) / C in NDC, i.e. that times half the eye width in pixels (right eye right, left eye left).
+float EffectiveStereoSeparationMetres() noexcept {
+    if (!g_desired_stereo3d.load(std::memory_order_acquire)) {
+        return 0.0f;
+    }
+    return LiveSeparationMetres();
+}
+
+std::uint64_t StereoEyePassSeq() noexcept {
+    return g_eye_pass_seq.load(std::memory_order_acquire);
+}
+
+float StereoConvergenceShiftUv() noexcept {
+    // Off-axis shift as a normalized horizontal image shift: a point at convergence_m gets zero disparity
+    // when each eye's image moves by m00 * (IPD/2) / C in NDC, i.e. 0.5 * ndc in [0..1] UV space.
+    const float sep_m = EffectiveStereoSeparationMetres();
     const float c = ActiveConfig().convergence_m;
     const float m00 = g_eye_m00.load(std::memory_order_relaxed);
-    if (c <= 0.0f || m00 <= 0.0f) return 0;
-    const float ndc = m00 * (ActiveConfig().ipd_metres() * 0.5f) / c;
-    return static_cast<int>(ndc * static_cast<float>(ActiveConfig().eye_width) * 0.5f + 0.5f);
+    if (sep_m <= 0.0001f || c <= 0.0f || m00 <= 0.0f) return 0.0f;
+    const float ndc = m00 * (sep_m * 0.5f) / c;
+    const float uv = ndc * 0.5f;
+    return uv > 0.08f ? 0.08f : uv;
+}
+
+int StereoConvergenceShiftPx() noexcept {
+    const float uv = StereoConvergenceShiftUv();
+    if (uv <= 0.0f) return 0;
+    return static_cast<int>(uv * static_cast<float>(ActiveConfig().eye_width) + 0.5f);
 }
 
 void* StereoEyeTexture(std::uint32_t eye) noexcept {
@@ -1753,20 +1810,34 @@ bool InstallWinsockOfflineGuard() noexcept {
     if (exe_mod == nullptr) {
         return false;
     }
-    const bool ok_connect = detour::HookModuleIat(exe_mod,
-                                                  "WS2_32.dll",
-                                                  "connect",
-                                                  reinterpret_cast<void*>(&HookedConnect),
-                                                  reinterpret_cast<void**>(&g_orig_connect));
+    bool ok_connect = detour::HookModuleIat(exe_mod,
+                                            "WS2_32.dll",
+                                            "connect",
+                                            reinterpret_cast<void*>(&HookedConnect),
+                                            reinterpret_cast<void**>(&g_orig_connect));
+    if (!ok_connect) {
+        // 007FirstLight.exe imports WS2_32.dll!connect by WinSock2 ordinal 4.
+        ok_connect = detour::HookModuleIatByOrdinal(exe_mod,
+                                                    "WS2_32.dll",
+                                                    4U,
+                                                    reinterpret_cast<void*>(&HookedConnect),
+                                                    reinterpret_cast<void**>(&g_orig_connect));
+    }
     const bool ok_wsa = detour::HookModuleIat(exe_mod,
                                               "WS2_32.dll",
                                               "WSAConnect",
                                               reinterpret_cast<void*>(&HookedWSAConnect),
                                               reinterpret_cast<void**>(&g_orig_wsaconnect));
-    Log("offline-guard: WinSock IAT hooks armed (connect=%d WSAConnect=%d; loopback allowed)",
+    const bool ok_winhttp = detour::HookModuleIat(exe_mod,
+                                                  "WINHTTP.dll",
+                                                  "WinHttpConnect",
+                                                  reinterpret_cast<void*>(&HookedWinHttpConnect),
+                                                  reinterpret_cast<void**>(&g_orig_winhttp_connect));
+    Log("offline-guard: network IAT hooks armed (connect=%d WSAConnect=%d WinHttpConnect=%d; loopback allowed)",
         ok_connect ? 1 : 0,
-        ok_wsa ? 1 : 0);
-    return ok_connect || ok_wsa;
+        ok_wsa ? 1 : 0,
+        ok_winhttp ? 1 : 0);
+    return ok_connect || ok_wsa || ok_winhttp;
 }
 
 bool VerifyAndInstallGlacierHooks() noexcept {
