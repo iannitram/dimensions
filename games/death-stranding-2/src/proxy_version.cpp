@@ -133,21 +133,31 @@ void LoadIniConfig() {
             if (end_ptr != val.c_str() && parsed > 0.0f) {
                 params.render_scale = std::clamp(parsed, 0.50f, 1.00f);
             }
+        } else if (key == "stereo_aa_mode") {
+            if (val == "0" || val == "off" || val == "none") {
+                params.stereo_aa_mode = 0;
+            } else if (val == "1" || val == "fxaa") {
+                params.stereo_aa_mode = 1;
+            } else if (val == "2" || val == "smaa") {
+                params.stereo_aa_mode = 2;
+            }
         }
     }
     std::fclose(f);
     if (params.two_views && !params.aa_off) {
-        Log("config: ds2_aa_off=0 overridden; anti-aliasing and dynamic resolution are forced off "
-            "while two views are on (no per-eye temporal history yet)");
+        Log("config: ds2_aa_off=0 overridden; temporal anti-aliasing and dynamic resolution are "
+            "disabled while two views are on (using spatial stereo_aa_mode=%d)",
+            params.stereo_aa_mode);
         params.aa_off = true;
     }
     g_rig.SetParams(params);
     Log("config: loaded ipd_mm=%.2f convergence_m=%.2f stereo_mode=%s ds2_aa_off=%d "
-        "render_scale=%.2f sbs=%ux%u eye=%ux%u",
+        "stereo_aa_mode=%d render_scale=%.2f sbs=%ux%u eye=%ux%u",
         params.ipd_mm,
         params.convergence_m,
         params.two_views ? "dual" : "flat",
         params.aa_off ? 1 : 0,
+        params.stereo_aa_mode,
         params.render_scale,
         params.sbs_width,
         params.sbs_height,

@@ -220,9 +220,7 @@ struct Ds2UiOverlayPass {
             "Texture2D<float4> ui_tex : register(t0);\n"
             "SamplerState samp_lin : register(s0);\n"
             "float4 ps_main(VSOut i) : SV_Target {\n"
-            "    float4 c = ui_tex.Sample(samp_lin, float2(0.25 + i.uv.x * 0.5, i.uv.y));\n"
-            "    if (c.a < (1.0 / 255.0)) discard;\n"
-            "    return c;\n"
+            "    return ui_tex.Sample(samp_lin, float2(0.25 + i.uv.x * 0.5, i.uv.y));\n"
             "}\n"
             "float4 ps_mono_sbs(VSOut i) : SV_Target {\n"
             "    float4 c = ui_tex.Sample(samp_lin, float2(0.25 + i.uv.x * 0.5, i.uv.y));\n"
@@ -641,6 +639,10 @@ bool SwapVtableSlot(void* com_obj, std::size_t slot, FnPtr replacement, FnPtr* o
 
 HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* swap_chain, UINT sync_interval,
                                         UINT flags) {
+    if ((flags & DXGI_PRESENT_TEST) != 0) {
+        return g_orig_present(swap_chain, sync_interval, flags);
+    }
+
     PollStereoHotkeys();
 
     auto& rig = GlobalRig();
@@ -673,39 +675,38 @@ HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* swap_chain, UINT sync_in
         Log("dxgi: two views active; presenting the game's side-by-side frame unchanged");
     }
 
-    if ((flags & DXGI_PRESENT_TEST) == 0) {
-        static LARGE_INTEGER s_freq{};
-        static LARGE_INTEGER s_last{};
-        static std::uint64_t s_last_frames = 0;
-        if (s_freq.QuadPart == 0) {
-            QueryPerformanceFrequency(&s_freq);
-            QueryPerformanceCounter(&s_last);
+    static LARGE_INTEGER s_freq{};
+    static LARGE_INTEGER s_last{};
+    static std::uint64_t s_last_frames = 0;
+    if (s_freq.QuadPart == 0) {
+        QueryPerformanceFrequency(&s_freq);
+        QueryPerformanceCounter(&s_last);
+        s_last_frames = n;
+    } else if (s_freq.QuadPart > 0) {
+        LARGE_INTEGER now{};
+        QueryPerformanceCounter(&now);
+        const double dt = static_cast<double>(now.QuadPart - s_last.QuadPart) /
+                          static_cast<double>(s_freq.QuadPart);
+        if (dt >= 5.0) {
+            const double fps = static_cast<double>(n - s_last_frames) / dt;
+            Log("perf: present_fps=%.1f total_frames=%llu dual=%d",
+                fps,
+                static_cast<unsigned long long>(n),
+                TwoViewsActive() ? 1 : 0);
+            s_last = now;
             s_last_frames = n;
-        } else if (s_freq.QuadPart > 0) {
-            LARGE_INTEGER now{};
-            QueryPerformanceCounter(&now);
-            const double dt = static_cast<double>(now.QuadPart - s_last.QuadPart) /
-                              static_cast<double>(s_freq.QuadPart);
-            if (dt >= 5.0) {
-                const double fps = static_cast<double>(n - s_last_frames) / dt;
-                Log("perf: present_fps=%.1f total_frames=%llu dual=%d",
-                    fps,
-                    static_cast<unsigned long long>(n),
-                    TwoViewsActive() ? 1 : 0);
-                s_last = now;
-                s_last_frames = n;
-            }
         }
     }
 
-    if ((flags & DXGI_PRESENT_TEST) == 0) {
-        if (TwoViewsActive()) {
-            g_ui_pass.InvalidateMonoCache();
-            ID3D12Resource* const ui = g_ui_res.load(std::memory_order_acquire);
-            if (ui && g_cmd_queue) {
-                g_ui_pass.Draw(swap_chain, g_cmd_queue.Get(), ui);
-            }
-        } else if (rig.Mode() == stereo::DebugViewMode::StereoSbs) {
+    if (TwoViewsActive()) {
+        g_ui_pass.InvalidateMonoCache();
+        ID3D12Resource* const ui = g_ui_res.exchange(nullptr, std::memory_order_acq_rel);
+        if (ui && g_cmd_queue) {
+            g_ui_pass.Draw(swap_chain, g_cmd_queue.Get(), ui);
+        }
+    } else {
+        g_ui_res.store(nullptr, std::memory_order_release);
+        if (rig.Mode() == stereo::DebugViewMode::StereoSbs) {
             if (g_cmd_queue) {
                 g_ui_pass.DrawMonoSbs(swap_chain, g_cmd_queue.Get());
             }
