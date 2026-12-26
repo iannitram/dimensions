@@ -29,12 +29,103 @@ use crate::paths::EnginePaths;
 use crate::recipes::{self, Recipe, RouteSettings, StoreKey};
 use crate::store::{InstalledGame, Store};
 use crate::undo::{Journal, JournalEntry};
+use serde_json::Value;
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-/// [`Store`] adapter for Epic Games Store on SteamOS (`#437`, awaiting `#450` / `WP-31`).
+/// Returns the path to Epic's native SteamOS launcher installation manifest
+/// (`$HOME/.local/share/com.epicgames.eglv2/installations.jsonl`, `#450`).
+pub fn installations_jsonl_path(home: &Path) -> PathBuf {
+    home.join(".local/share/com.epicgames.eglv2/installations.jsonl")
+}
+
+/// Returns every `GE-Proton*/user_settings.py` file path under Epic's SteamOS launcher runtime
+/// directory (`$HOME/.local/share/com.epicgames.eglv2/compat/runtime/`, sorted by runtime name).
+pub fn runtime_user_settings_paths(home: &Path) -> Vec<PathBuf> {
+    let runtime_root = home.join(".local/share/com.epicgames.eglv2/compat/runtime");
+    let Ok(entries) = fs::read_dir(&runtime_root) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<(String, PathBuf)> = entries
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let path = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            (path.is_dir() && name.starts_with("GE-Proton"))
+                .then(|| (name, path.join("user_settings.py")))
+        })
+        .collect();
+    paths.sort_by(|a, b| a.0.cmp(&b.0));
+    paths.into_iter().map(|(_, p)| p).collect()
+}
+
+/// Maps an Epic Games Store `artifactId` from `installations.jsonl` to its canonical
+/// [`StoreKey::Epic`] identifier and display title.
+fn reconcile_epic_artifact(artifact_id: &str, dir: &Path, launch_exe: &str) -> (StoreKey, String) {
+    if artifact_id == crate::injectors::aw2::EPIC_ARTIFACT_ID {
+        return (
+            StoreKey::Epic("AlanWake2".into()),
+            "Alan Wake 2".to_string(),
+        );
+    }
+    let display = dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|s| !s.is_empty())
+        .or_else(|| Path::new(launch_exe).file_stem().and_then(|s| s.to_str()))
+        .unwrap_or(artifact_id)
+        .to_string();
+    (StoreKey::Epic(artifact_id.to_string()), display)
+}
+
+/// Parses `com.epicgames.eglv2`'s `installations.jsonl` log (last-writer-wins per `artifactId`,
+/// keeping only `"complete": true` entries with non-empty POSIX `dir`, `#450`).
+pub fn parse_installations_jsonl(text: &str) -> Vec<InstalledGame> {
+    let mut latest: BTreeMap<String, (bool, PathBuf, String)> = BTreeMap::new();
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(val) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let Some(artifact_id) = val.get("artifactId").and_then(Value::as_str) else {
+            continue;
+        };
+        let complete = val
+            .get("complete")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let dir = val.get("dir").and_then(Value::as_str).unwrap_or("").trim();
+        let launch_exe = val
+            .get("launchExecutable")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        latest.insert(
+            artifact_id.to_string(),
+            (complete, PathBuf::from(dir), launch_exe.to_string()),
+        );
+    }
+    let mut games = Vec::new();
+    for (artifact_id, (complete, dir, launch_exe)) in latest {
+        if !complete || dir.as_os_str().is_empty() {
+            continue;
+        }
+        let (key, name) = reconcile_epic_artifact(&artifact_id, &dir, &launch_exe);
+        games.push(InstalledGame {
+            key,
+            name,
+            install_dir: dir,
+        });
+    }
+    games
+}
+
+/// [`Store`] adapter for Epic Games Store on SteamOS (`com.epicgames.eglv2`, `#450`).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct EpicStore;
 
@@ -47,31 +138,65 @@ impl Store for EpicStore {
         "epic"
     }
 
-    /// Reports the roadmap-tagged [`crate::NotBuilt`] sentinel until Epic's SteamOS launcher
-    /// manifest layout is wired in `#450` (`WP-31`).
-    fn installed_games(&self, _paths: &EnginePaths) -> Result<Vec<InstalledGame>, ApiError> {
-        Err(crate::NotBuilt(
-            "epic_user_settings: Epic SteamOS launcher store adapter awaits #450 (WP-31)",
-        )
-        .into())
+    /// Scans `$HOME/.local/share/com.epicgames.eglv2/installations.jsonl` for completed Epic
+    /// Games Store installs (`#450`). Returns an empty list cleanly when the launcher is absent.
+    fn installed_games(&self, paths: &EnginePaths) -> Result<Vec<InstalledGame>, ApiError> {
+        let manifest = installations_jsonl_path(&paths.home);
+        let text = match fs::read_to_string(&manifest) {
+            Ok(t) => t,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => {
+                return Err(ApiError::new(
+                    "io",
+                    &format!("cannot read {}: {e}", manifest.display()),
+                ))
+            }
+        };
+        Ok(parse_installations_jsonl(&text))
     }
 
-    /// Reports the roadmap-tagged [`crate::NotBuilt`] sentinel until Epic's SteamOS launcher
-    /// wrapper attach is wired in `#450` (`WP-31`).
-    fn add_wrapper(&self, _paths: &EnginePaths, _key: &StoreKey) -> Result<(), ApiError> {
-        Err(crate::NotBuilt(
-            "epic_user_settings: Epic SteamOS launcher wrapper attach awaits #450 (WP-31)",
-        )
-        .into())
+    /// Attaches Flat-to-3D's Proton `user_settings.py` hook (to both the master config and active
+    /// `com.epicgames.eglv2` `GE-Proton*` runtime directories) for `key` (`#450`).
+    fn add_wrapper(&self, paths: &EnginePaths, key: &StoreKey) -> Result<(), ApiError> {
+        let StoreKey::Epic(app_name) = key else {
+            return Err(ApiError::new(
+                "refused",
+                &format!("epic store cannot wrap non-Epic game {key}"),
+            ));
+        };
+        let Some((path, raw)) =
+            recipes::find_recipe(&paths.recipe_dirs, key).map_err(|e| ApiError::new("io", &e))?
+        else {
+            return Err(ApiError::new(
+                "not-found",
+                &format!("no recipe found for {key}"),
+            ));
+        };
+        let recipe = recipes::parse_recipe_keyed(key.clone(), &raw)
+            .map_err(|e| ApiError::new("bad-recipe", &format!("{}: {e}", path.display())))?;
+        let settings = recipes::route_settings(&raw);
+        ensure_applied_with_routes(injectors::ROUTES, app_name, &recipe, &settings, paths)
+            .map_err(|msg| {
+                if let Some((code, rest)) = msg.split_once(": ") {
+                    ApiError::new(code, rest)
+                } else {
+                    ApiError::new("command-failed", &msg)
+                }
+            })?;
+        Ok(())
     }
 
-    /// Reports the roadmap-tagged [`crate::NotBuilt`] sentinel until Epic's SteamOS launcher
-    /// wrapper removal is wired in `#450` (`WP-31`).
-    fn remove_wrapper(&self, _paths: &EnginePaths, _key: &StoreKey) -> Result<(), ApiError> {
-        Err(crate::NotBuilt(
-            "epic_user_settings: Epic SteamOS launcher wrapper removal awaits #450 (WP-31)",
-        )
-        .into())
+    /// Removes Flat-to-3D's Proton `user_settings.py` hook (and restores any staged route files)
+    /// for `key` (`#450`).
+    fn remove_wrapper(&self, paths: &EnginePaths, key: &StoreKey) -> Result<(), ApiError> {
+        let StoreKey::Epic(app_name) = key else {
+            return Err(ApiError::new(
+                "refused",
+                &format!("epic store cannot unwrap non-Epic game {key}"),
+            ));
+        };
+        let _ = undo(paths, app_name)?;
+        Ok(())
     }
 }
 
@@ -90,7 +215,15 @@ pub fn ensure_applied_with_routes(
         .get(recipes::EPIC_EXE_KEY)
         .ok_or_else(|| format!("bad-recipe: the recipe for epic:{app_name} has no `exe:` line"))?;
     check_exe(exe).map_err(injectors::api_error_string)?;
-    let (route_id, injector) = injectors::epic_injector_env_with_routes(routes, recipe, settings)?;
+    let (route_id, mut injector) =
+        injectors::epic_injector_env_with_routes(routes, recipe, settings)?;
+    let key = StoreKey::Epic(app_name.to_string());
+    let live_vars = crate::live_control::launch_env(paths, &key, &recipe.depth);
+    for (k, v) in live_vars {
+        if !injector.env.iter().any(|(ek, _)| ek == &k) {
+            injector.env.push((k, v));
+        }
+    }
     let env = three_d_env(&route_id, &injector);
     apply(paths, app_name, exe, &env).map_err(injectors::api_error_string)?;
     Ok(injector)
@@ -428,10 +561,12 @@ pub fn apply(
             ));
         }
         if existing.is_some() && span.as_ref().is_some_and(|s| base[s.clone()] == new_block) {
+            sync_runtime_blocks(&paths.home, app_name, &new_block)?;
             return Ok(Applied::AlreadyThere);
         }
         let updated = splice(&file, &base, app_name, &new_block).map_err(io_error)?;
         crate::fsx::write_atomic(&file, updated.as_bytes()).map_err(io_error)?;
+        sync_runtime_blocks(&paths.home, app_name, &new_block)?;
         return Ok(Applied::Added);
     }
 
@@ -520,7 +655,47 @@ pub fn apply(
         rollback(&journal);
         return Err(io_error(e));
     }
+    sync_runtime_blocks(&paths.home, app_name, &new_block)?;
     Ok(Applied::Added)
+}
+
+/// Mirror the marked `epic:<app_name>` block into every active `com.epicgames.eglv2` `GE-Proton*`
+/// runtime `user_settings.py` so Proton loads our 3D environment directly (`#450`, `#387`).
+fn sync_runtime_blocks(home: &Path, app_name: &str, new_block: &str) -> Result<(), ApiError> {
+    let master_base = read_file(&user_settings_path(home))?
+        .map(|(_, text)| remove_block(&user_settings_path(home), &text, app_name).unwrap_or(text))
+        .unwrap_or_else(|| CREATED_TEXT.to_string());
+    for rt_file in runtime_user_settings_paths(home) {
+        let base = match read_file(&rt_file)? {
+            Some((_, text)) => text,
+            None => master_base.clone(),
+        };
+        let updated = splice(&rt_file, &base, app_name, new_block).map_err(io_error)?;
+        if updated != base || !rt_file.exists() {
+            crate::fsx::write_atomic(&rt_file, updated.as_bytes()).map_err(io_error)?;
+        }
+    }
+    Ok(())
+}
+
+/// Remove the marked `epic:<app_name>` block from every active `com.epicgames.eglv2` `GE-Proton*`
+/// runtime `user_settings.py` (`#450`).
+fn unsync_runtime_blocks(home: &Path, app_name: &str) -> Result<Vec<String>, ApiError> {
+    let mut restored = Vec::new();
+    for rt_file in runtime_user_settings_paths(home) {
+        let Some((_, text)) = read_file(&rt_file)? else {
+            continue;
+        };
+        let left = remove_block(&rt_file, &text, app_name).map_err(io_error)?;
+        if left != text {
+            crate::fsx::write_atomic(&rt_file, left.as_bytes()).map_err(io_error)?;
+            restored.push(format!(
+                "removed the epic:{app_name} block from {}",
+                rt_file.display()
+            ));
+        }
+    }
+    Ok(restored)
 }
 
 /// Undo an Epic game's change from its change [`Journal`].
@@ -559,6 +734,7 @@ pub fn undo(paths: &EnginePaths, app_name: &str) -> Result<UndoResult, ApiError>
             }
         }
     }
+    restored.extend(unsync_runtime_blocks(&paths.home, app_name)?);
     if last && peers.is_empty() {
         if !file.exists() {
             restored.extend(crate::undo::remove_created_dirs_reported(&journal).map_err(io_error)?);

@@ -22,7 +22,6 @@ use flat3d_inject::store::{InstalledGame, Store, EPIC_STORE, STEAM_STORE};
 use flat3d_inject::switches::Settings;
 use std::cell::RefCell;
 use std::fs;
-use std::path::PathBuf;
 use std::sync::Mutex;
 
 const STEAM_RECIPE: &str = "\
@@ -212,27 +211,55 @@ fn steam_store_attaches_and_removes_wrapper_in_localconfig_and_cleans_journal() 
 }
 
 #[test]
-fn epic_store_returns_tagged_not_built_and_default_catalog_skips_it_cleanly() {
-    let paths = scenes::two_libs_new_vdf("epic-store-not-built");
-    let epic_key = StoreKey::Epic("AlanWake2".into());
+fn epic_store_discovers_installations_jsonl_and_syncs_runtime_user_settings() {
+    let paths = scenes::two_libs_new_vdf("epic-store-real");
+    scenes::write_recipe(&paths, "epic-alan-wake-2.recipe", EPIC_RECIPE);
 
-    for err in [
-        EPIC_STORE.installed_games(&paths).unwrap_err(),
-        EPIC_STORE.add_wrapper(&paths, &epic_key).unwrap_err(),
-        EPIC_STORE.remove_wrapper(&paths, &epic_key).unwrap_err(),
-    ] {
-        assert_eq!(err.code, "not-built");
-        assert!(err.message.contains("(WP-31)"), "{}", err.message);
-    }
+    // Without installations.jsonl present, EpicStore returns an empty list cleanly.
+    assert!(EPIC_STORE.installed_games(&paths).unwrap().is_empty());
 
-    // Default `catalog(&paths)` queries `store::STORES` (Steam + Epic) and ignores Epic's
-    // `not-built` sentinel while still returning Steam's installed games.
+    // Seed com.epicgames.eglv2 installations.jsonl + active GE-Proton runtime dir.
+    let egl_dir = paths.home.join(".local/share/com.epicgames.eglv2");
+    let rt_dir = egl_dir.join("compat/runtime/GE-Proton11-14");
+    fs::create_dir_all(&rt_dir).unwrap();
+    fs::write(
+        rt_dir.join("user_settings.py"),
+        "user_settings = {'FSR4_UPGRADE': '1', 'DISABLE_LSFGVK': '1'}\n",
+    )
+    .unwrap();
+    let aw2_dir = paths.home.join("Games/AlanWake2");
+    fs::create_dir_all(&aw2_dir).unwrap();
+    let jsonl = format!(
+        "{{\"version\":1,\"entries\":2}}\n\
+         {{\"complete\":false,\"dir\":\"{}\",\"artifactId\":\"dc9d2e595d0e4650b35d659f90d41059\",\"launchExecutable\":\"AlanWake2.exe\"}}\n\
+         {{\"complete\":true,\"dir\":\"{}\",\"artifactId\":\"dc9d2e595d0e4650b35d659f90d41059\",\"launchExecutable\":\"AlanWake2.exe\"}}\n",
+        aw2_dir.display(),
+        aw2_dir.display()
+    );
+    fs::write(egl_dir.join("installations.jsonl"), jsonl).unwrap();
+
+    let found = EPIC_STORE.installed_games(&paths).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].key, StoreKey::Epic("AlanWake2".into()));
+    assert_eq!(found[0].name, "Alan Wake 2");
+    assert_eq!(found[0].install_dir, aw2_dir);
+
+    // Default `catalog(&paths)` discovers both Steam and Epic installed titles.
     let cat = catalog(&paths).unwrap();
-    assert_eq!(cat.games.len(), 2);
-    assert_eq!(cat.games[0].store_key, "steam:200");
-    assert_eq!(cat.games[1].store_key, "steam:100");
-    assert!(cat
-        .installed
-        .iter()
-        .all(|g| g.install_dir != PathBuf::new()));
+    assert_eq!(cat.games.len(), 3);
+    assert_eq!(cat.games[0].store_key, "epic:AlanWake2");
+    assert_eq!(cat.games[0].status, "works-now");
+
+    // Wrapper attach splices both master and GE-Proton runtime user_settings.py, and remove restores both.
+    let epic_key = StoreKey::Epic("AlanWake2".into());
+    EPIC_STORE.add_wrapper(&paths, &epic_key).unwrap();
+    let rt_after = fs::read_to_string(rt_dir.join("user_settings.py")).unwrap();
+    assert!(rt_after.contains("# >>> flat-to-3d epic:AlanWake2 >>>"));
+    assert!(rt_after.contains("WINEDLLOVERRIDES"));
+    assert!(rt_after.contains("FLAT3D_LIVE_CONTROL"));
+
+    EPIC_STORE.remove_wrapper(&paths, &epic_key).unwrap();
+    let rt_restored = fs::read_to_string(rt_dir.join("user_settings.py")).unwrap();
+    assert!(!rt_restored.contains("flat-to-3d epic:AlanWake2"));
+    assert!(rt_restored.contains("FSR4_UPGRADE"));
 }
