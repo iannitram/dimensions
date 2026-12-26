@@ -114,6 +114,7 @@ bool g_cloud_eye_valid[2]{false, false};
 struct SavedRenderState {
     bool saved = false;
     std::int32_t aa_mode = 0;
+    std::int32_t forced_aa = 0;
     std::uint8_t drs_on = 0;
     float drs_scale = 1.0f;
     float drs_active_scale = 1.0f;
@@ -302,14 +303,18 @@ bool BuildTwoViews(const two_views::ViewSet* game, double half_ipd_m, double con
     }
 }
 
-// AA off for two views: both eyes would share one temporal history. Data writes on the
-// RenderSystem the consumer receives, each frame before the original runs.
+// Temporal AA / upscalers off for two views (both eyes would share one temporal history or
+// camera jitter). Spatial-only modes (`0` = Off, `1` = FXAA, `2` = SMAA 1x) have zero jitter and
+// zero history while preserving full `1920x1080` target-pool sizing.
 void ForceAntiAliasingOff(std::uint8_t* rs) noexcept {
     __try {
         std::int32_t cur_aa = 0;
         std::memcpy(&cur_aa, rs + two_views::kRenderSystemAaMode, 4);
+        const std::int32_t raw_target = GlobalRig().Params().stereo_aa_mode;
+        const std::int32_t target_aa = (raw_target >= 0 && raw_target <= 2) ? raw_target : 0;
         if (!g_saved_render.saved) {
             g_saved_render.aa_mode = cur_aa;
+            g_saved_render.forced_aa = target_aa;
             g_saved_render.drs_on = rs[two_views::kRenderSystemDrsOn];
             std::memcpy(&g_saved_render.drs_scale, rs + two_views::kRenderSystemDrsScale, 4);
             std::memcpy(&g_saved_render.drs_active_scale,
@@ -320,18 +325,20 @@ void ForceAntiAliasingOff(std::uint8_t* rs) noexcept {
                 g_saved_render.post_mask = *g_post_mask;
             }
             g_saved_render.saved = true;
-        } else if (cur_aa != 0) {
+        } else if (cur_aa != g_saved_render.forced_aa) {
             // Capture user AA changes made through the live graphics settings applier so F9
             // restores the latest user choice when switching back to flat.
             g_saved_render.aa_mode = cur_aa;
         }
-        const std::int32_t aa_off = 0;
         const float render_scale = GlobalRig().Params().render_scale;
-        std::memcpy(rs + two_views::kRenderSystemAaMode, &aa_off, 4);
+        std::memcpy(rs + two_views::kRenderSystemAaMode, &target_aa, 4);
+        g_saved_render.forced_aa = target_aa;
         rs[two_views::kRenderSystemDrsOn] = 0;
         std::memcpy(rs + two_views::kRenderSystemDrsScale, &render_scale, 4);
         std::memcpy(rs + two_views::kRenderSystemDrsActiveScale, &render_scale, 4);
-        if (cur_aa != 0) {
+        // Only upscaler modes (`5` = PICO/FSR, `7`/`8` = DLSS/FSR/XeSS) shrink the internal RT
+        // pool in CreateOrResizeTargets; request a pool rebuild when transitioning out of them.
+        if (cur_aa != target_aa && (cur_aa == 5 || cur_aa == 7 || cur_aa == 8)) {
             rs[two_views::kRenderSystemTargetsDirty] = 1;
         }
         if (g_post_mask != nullptr) {
@@ -353,7 +360,7 @@ void RestoreAntiAliasing(std::uint8_t* rs) noexcept {
         std::memcpy(rs + two_views::kRenderSystemDrsScale, &g_saved_render.drs_scale, 4);
         std::memcpy(rs + two_views::kRenderSystemDrsActiveScale,
                     &g_saved_render.drs_active_scale, 4);
-        if (g_saved_render.aa_mode != 0) {
+        if (g_saved_render.aa_mode != g_saved_render.forced_aa) {
             rs[two_views::kRenderSystemTargetsDirty] = 1;
         }
         if (g_post_mask != nullptr) {

@@ -52,6 +52,10 @@ struct StereoParams {
     /// Fixed per-eye internal render scale when DRS is forced off (`[0.50, 1.00]`, default `0.75`
     /// so two real views sustain `>= 30` real fps at `3840x1080` Full-SBS per Ruling 66).
     float render_scale = 0.75f;
+    /// Spatial anti-aliasing mode enforced while two views are active (`0` = Off, `1` = FXAA,
+    /// `2` = SMAA 1x). Temporal / upscaler modes (`>= 3`) remain blocked because they share one
+    /// history buffer or inject camera jitter across eyes.
+    std::int32_t stereo_aa_mode = 2;
 
     [[nodiscard]] constexpr float ipd_metres() const noexcept { return ipd_mm * 0.001f; }
 };
