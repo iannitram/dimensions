@@ -804,6 +804,7 @@ mod tests {
 
         let three_d_row = GameRow {
             appid: 1,
+            store_key: "steam:1".into(),
             name: "G".into(),
             status: "works-now".into(),
             status_label: "Works now".into(),

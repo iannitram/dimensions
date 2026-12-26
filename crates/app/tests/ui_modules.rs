@@ -14,6 +14,7 @@ use flat3d_inject::xreal_host::{XrealDisplayMode, XrealHostCommand};
 fn sample_row(appid: u32) -> GameRow {
     GameRow {
         appid,
+        store_key: format!("steam:{appid}"),
         name: "Spider-Man 2".into(),
         status: "works-now".into(),
         status_label: "Works now".into(),
@@ -276,6 +277,7 @@ fn stereo_xray_flow_applies_depth_saves_preset_exports_diagnostics_and_renders()
         apply_eff,
         vec![Effect::SetLiveControl {
             appid: 2651280,
+            store_key: "steam:2651280".into(),
             depth: Some(48),
             stereo_3d: None,
             sbs: None,

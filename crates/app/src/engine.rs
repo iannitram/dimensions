@@ -180,11 +180,15 @@ fn set_switch(p: &EnginePaths, appid: u32, on: bool) -> Result<(), String> {
 fn set_live_control(
     p: &EnginePaths,
     appid: u32,
+    store_key: &str,
     depth: Option<u32>,
     stereo_3d: Option<bool>,
     sbs: Option<bool>,
 ) -> Result<(), String> {
-    live_control::set(p, &StoreKey::Steam(appid), depth, stereo_3d, sbs)
+    let key = store_key
+        .parse::<StoreKey>()
+        .unwrap_or(StoreKey::Steam(appid));
+    live_control::set(p, &key, depth, stereo_3d, sbs)
         .map(|_| ())
         .map_err(|e| error_text(&e))
 }
@@ -283,10 +287,13 @@ pub fn perform_at(p: &EnginePaths, effect: Effect) -> Message {
         Effect::SetSwitch { appid, on } => Message::SwitchSaved(set_switch(p, appid, on)),
         Effect::SetLiveControl {
             appid,
+            store_key,
             depth,
             stereo_3d,
             sbs,
-        } => Message::LiveControlSaved(set_live_control(p, appid, depth, stereo_3d, sbs)),
+        } => Message::LiveControlSaved(set_live_control(
+            p, appid, &store_key, depth, stereo_3d, sbs,
+        )),
         Effect::Undo(appid) => Message::Games(games_page::Msg::UndoDone(
             undo::undo_game(&p.data, appid)
                 .map(|result| result.summary)

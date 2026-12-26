@@ -149,14 +149,15 @@ export function Content(): JSX.Element {
     await refresh(true);
   };
 
-  /** Persists live depth / 3D / SBS controls (`control set <appid> ...`) and reloads rows. */
+  /** Persists live depth / 3D / SBS controls (`control set <game> ...`) and reloads rows. */
   const runControl = async (
     row: GameRow,
     depth?: number,
     stereo3d?: boolean,
     sbs?: boolean,
   ) => {
-    const result = await setControl(row.appid, depth, stereo3d, sbs);
+    const target = row.store_key || row.appid;
+    const result = await setControl(target, depth, stereo3d, sbs);
     if (!mounted.current) return;
     if (!result.ok) {
       setErrors((current) => [...current, result.error]);
@@ -235,7 +236,7 @@ export function Content(): JSX.Element {
           const recommendedDepth = report?.recommended_depth ?? null;
 
           return (
-            <div key={row.appid}>
+            <div key={row.store_key || row.appid}>
               <PanelSectionRow>
                 <ToggleField
                   label={row.name}

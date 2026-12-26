@@ -28,6 +28,7 @@ fn sample_glasses_report(state: GlassesState, detail: &str) -> GlassesReport {
 fn sample_game_row(appid: u32, plays_3d: bool) -> GameRow {
     GameRow {
         appid,
+        store_key: format!("steam:{appid}"),
         name: format!("Game {appid}"),
         status: "works-now".into(),
         status_label: "Works now".into(),
@@ -219,6 +220,7 @@ fn games_live_controls_route_to_the_record_and_reload_rows() {
         ),
         vec![Effect::SetLiveControl {
             appid: 7,
+            store_key: "steam:7".into(),
             depth: Some(55),
             stereo_3d: None,
             sbs: None
@@ -237,6 +239,7 @@ fn games_live_controls_route_to_the_record_and_reload_rows() {
         ),
         vec![Effect::SetLiveControl {
             appid: 7,
+            store_key: "steam:7".into(),
             depth: None,
             stereo_3d: Some(false),
             sbs: None
@@ -255,6 +258,7 @@ fn games_live_controls_route_to_the_record_and_reload_rows() {
         ),
         vec![Effect::SetLiveControl {
             appid: 7,
+            store_key: "steam:7".into(),
             depth: None,
             stereo_3d: None,
             sbs: Some(false)
@@ -496,6 +500,7 @@ fn engine_perform_at_executes_all_effects_in_process_without_cli() {
         &paths,
         Effect::SetLiveControl {
             appid: 870780,
+            store_key: "steam:870780".into(),
             depth: Some(55),
             stereo_3d: None,
             sbs: Some(false),
@@ -578,6 +583,7 @@ fn worker_stopped_routes_errors_to_matching_page_messages() {
     assert!(matches!(
         engine::worker_stopped(&Effect::SetLiveControl {
             appid: 1,
+            store_key: "steam:1".into(),
             depth: Some(10),
             stereo_3d: None,
             sbs: None
@@ -787,4 +793,36 @@ fn all_page_views_and_glasses_banner_build() {
     let _ = flat3d_app::view_games::view(&app.games);
     let _ = flat3d_app::view_setup::view(&app.setup);
     let _ = flat3d_app::view_logs::view(&app.logs);
+}
+
+#[test]
+fn native_acnh_row_uses_native_store_key_for_live_controls() {
+    let mut app = App::default();
+    let acnh = GameRow {
+        appid: 0,
+        store_key: "native:acnh-universal".into(),
+        name: "Animal Crossing: New Horizons".into(),
+        ..sample_game_row(0, true)
+    };
+    let _ = update(
+        &mut app,
+        Message::Games(games_page::Msg::Rows(Ok(vec![acnh]))),
+    );
+    let effects = update(
+        &mut app,
+        Message::Games(games_page::Msg::Depth {
+            appid: 0,
+            depth: 75,
+        }),
+    );
+    assert_eq!(
+        effects,
+        vec![Effect::SetLiveControl {
+            appid: 0,
+            store_key: "native:acnh-universal".into(),
+            depth: Some(75),
+            stereo_3d: None,
+            sbs: None,
+        }]
+    );
 }
