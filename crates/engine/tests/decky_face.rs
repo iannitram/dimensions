@@ -261,6 +261,7 @@ fn decky_error_codes_and_type_mirrors_match_rust() {
             "GameRow",
             json!(api::GameRow {
                 appid: 1,
+                store_key: "steam:1".into(),
                 name: "Game".into(),
                 status: "works-now".into(),
                 status_label: "Works now".into(),

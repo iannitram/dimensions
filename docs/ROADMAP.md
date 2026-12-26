@@ -20,7 +20,10 @@ Where the project stands and the step-by-step execution plan to 1.0. The spec is
 
 <a id="where-it-stands"></a>
 
-## Where it stands (2026-12-11, post-X1 baseline)
+## Where it stands (2026-12-26)
+
+- **Four games verified `works-now` end-to-end on Xreal One Pro (`3840x1080 @ 60 Hz` Full-SBS):** **Marvel's Spider-Man 2** (`steam:2651280`), **DEATH STRANDING 2: ON THE BEACH** (`steam:3280350`), **007 First Light** (`steam:3768760`), and **Animal Crossing: New Horizons** (`native:acnh-universal` via `ACNH-Universal`). See [README.md](../README.md#supported-games-works-now) for live measurements and route highlights.
+- **Historical post-X1 baseline (2026-12-11):**
 
 - **X1 deletion (`#428`, `#429`, `#430`) lands first after tag `quest-wivrn-last`:** Every Quest-2, WiVRn, `adb`, `watch` daemon, battery/heat health, PipeWire/OpenXR `crates/viewer`, Vulkan `crates/ui-layer`, `headsets/`, `eye_view.rs`, `play_3d.rs`, `headset_page.rs`, Heroic (`heroic.rs`, `heroic_wrapper.rs`), `third_party/SpidyVR` submodule, and dead first wrapper path (`prepare`/`run`/`exec_spec`) is removed (rulings 61, 64, 73, 76).
 - **Desktop Mode hardware facts proven (`X0`, 2026-12-06, [device-log.md](notes/device-log.md)):** On `card0-DP-1`, Xreal One Pro keeps identical EDID identity in both modes (vendor `MRG`, product `0x4100`, monitor name `XREAL One Pro`, 128-byte base block) and differentiates modes strictly by mode timings: normal mode advertises `1920x1080` @ 60/90/120 Hz; Full SBS 3D mode drops connector status to `disconnected` for 1.87 s and reconnects with a single `3840x1080` @ 60.00 Hz mode (297 MHz pixel clock). Left/right eye separation, `-24 / 0 / +24` px disparity ordering, and glasses-native anchor/size/distance all work. KDE applies a `1.25` X11 scale (`4800x1350` logical Xwayland size) in Desktop Mode; Game Mode `gamescope` behavior is the remaining `X0` check (`#427`).

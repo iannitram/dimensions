@@ -38,13 +38,24 @@ impl Store for NativeStore {
     }
 
     fn installed_games(&self, paths: &EnginePaths) -> Result<Vec<InstalledGame>, ApiError> {
-        let dir = paths.home.join("Applications").join("ACNH-Universal");
-        if dir.join("acnh").is_file() {
-            return Ok(vec![InstalledGame {
-                key: StoreKey::Native("acnh-universal".to_string()),
-                name: "Animal Crossing: New Horizons".to_string(),
-                install_dir: dir,
-            }]);
+        let candidates = [
+            paths.home.join("Applications").join("ACNH-Universal"),
+            paths
+                .home
+                .join(".local")
+                .join("share")
+                .join("acnh-universal")
+                .join("install"),
+            paths.home.join(".local").join("bin"),
+        ];
+        for dir in candidates {
+            if dir.join("acnh").is_file() {
+                return Ok(vec![InstalledGame {
+                    key: StoreKey::Native("acnh-universal".to_string()),
+                    name: "Animal Crossing: New Horizons".to_string(),
+                    install_dir: dir,
+                }]);
+            }
         }
         Ok(Vec::new())
     }

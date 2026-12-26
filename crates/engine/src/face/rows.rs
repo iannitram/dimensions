@@ -23,8 +23,11 @@ use crate::switches::Settings;
 /// Decky Quick Access Menu panel.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GameRow {
-    /// Numeric Steam application ID.
+    /// Numeric Steam application ID (`0` for non-Steam / native titles).
     pub appid: u32,
+    /// Canonical store-qualified identifier (`steam:<appid>`, `epic:<name>`, `native:<slug>`).
+    #[serde(default)]
+    pub store_key: String,
     /// Display title of the installed game.
     pub name: String,
     /// Machine-readable readiness token from [`crate::status::STATUSES`] (e.g. `"works-now"`).
@@ -119,6 +122,7 @@ pub fn game_rows_with_live(
                 .unwrap_or(range.default);
             GameRow {
                 appid: game.appid,
+                store_key: game.store_key.clone(),
                 name: game.name.clone(),
                 status_label: status_label(&game.status).to_string(),
                 status_colour: status_colour(&game.status).to_string(),

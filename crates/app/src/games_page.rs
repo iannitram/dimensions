@@ -40,10 +40,29 @@ impl Default for GamesState {
 }
 
 impl GamesState {
+    /// Resolves the canonical store key (`steam:<appid>`, `native:<slug>`, `epic:<name>`) for a row.
+    pub fn row_store_key(row: &GameRow) -> String {
+        if row.store_key.is_empty() {
+            desktop::steam_preset_key(row.appid)
+        } else {
+            row.store_key.clone()
+        }
+    }
+
     /// Returns the active preset list for `appid` (custom presets or engine builtins).
     pub fn presets_for(&self, appid: u32) -> Vec<StereoPreset> {
-        let key = desktop::steam_preset_key(appid);
-        let list = self.presets.for_game(&key);
+        let key = self
+            .rows
+            .iter()
+            .find(|r| r.appid == appid)
+            .map(Self::row_store_key)
+            .unwrap_or_else(|| desktop::steam_preset_key(appid));
+        self.presets_for_key(&key)
+    }
+
+    /// Returns the active preset list for a canonical `store_key`.
+    pub fn presets_for_key(&self, store_key: &str) -> Vec<StereoPreset> {
+        let list = self.presets.for_game(store_key);
         if list.is_empty() {
             builtin_presets()
         } else {
@@ -278,6 +297,7 @@ pub fn update(state: &mut GamesState, msg: Msg) -> Option<Action> {
         }
         Msg::SavePreset(appid) => {
             let row = state.rows.iter().find(|row| row.appid == appid)?;
+            let key = GamesState::row_store_key(row);
             let draft = state.preset_drafts.remove(&appid).unwrap_or_default();
             let preset = StereoPreset {
                 name: draft,
@@ -285,12 +305,16 @@ pub fn update(state: &mut GamesState, msg: Msg) -> Option<Action> {
                 stereo_3d: row.stereo_3d,
                 sbs: row.sbs,
             };
-            let key = desktop::steam_preset_key(appid);
             state.presets.upsert(&key, preset);
             Some(Action::SavePresets(state.presets.clone()))
         }
         Msg::ResetPresets(appid) => {
-            let key = desktop::steam_preset_key(appid);
+            let key = state
+                .rows
+                .iter()
+                .find(|row| row.appid == appid)
+                .map(GamesState::row_store_key)
+                .unwrap_or_else(|| desktop::steam_preset_key(appid));
             state.presets.reset_game(&key);
             state.preset_drafts.remove(&appid);
             Some(Action::SavePresets(state.presets.clone()))

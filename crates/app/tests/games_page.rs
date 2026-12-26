@@ -6,6 +6,7 @@ use flat3d_inject::rows::GameRow;
 fn row(appid: u32, on: bool) -> GameRow {
     GameRow {
         appid,
+        store_key: format!("steam:{appid}"),
         name: format!("G{appid}"),
         status: "works-now".into(),
         status_label: "Works now".into(),

@@ -24,7 +24,7 @@ pub fn view_with_focus(s: &GamesState, focused_index: Option<usize>) -> Element<
     for (idx, game) in s.rows.iter().enumerate() {
         let accent = theme::status_color(&game.status_colour);
         let appid = game.appid;
-        let store_key = desktop::steam_preset_key(appid);
+        let store_key = GamesState::row_store_key(game);
         let store_label = desktop::store_badge_label(&store_key);
         let monogram = desktop::game_monogram(&game.name);
         let is_focused = focused_index == Some(idx);
@@ -109,7 +109,7 @@ pub fn view_with_focus(s: &GamesState, focused_index: Option<usize>) -> Element<
                 );
             details = details.push(controls_row);
 
-            let presets = s.presets_for(appid);
+            let presets = s.presets_for_key(&store_key);
             let mut preset_row = row![text(desktop::PRESETS_LABEL)
                 .size(13)
                 .color(theme::TEXT_MUTED)]

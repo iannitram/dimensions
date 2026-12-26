@@ -129,6 +129,7 @@ export interface InstallReport {
 /** Wire interface mirrored from `pub struct GameRow` in `crates/engine/src/face/rows.rs`. */
 export interface GameRow {
   appid: number;
+  store_key: string;
   name: string;
   status: string;
   status_label: string;

@@ -220,8 +220,10 @@ pub enum Effect {
     },
     /// Write a per-game live 3D control change (`SPEC.md` M41, ruling 79).
     SetLiveControl {
-        /// Target Steam application ID.
+        /// Target Steam application ID (`0` for native/non-Steam titles).
         appid: u32,
+        /// Canonical store key (`steam:<appid>`, `native:<slug>`, `epic:<name>`).
+        store_key: String,
         /// New depth slider value.
         depth: Option<u32>,
         /// New in-game 3D switch state.
@@ -465,11 +467,14 @@ pub fn update(app: &mut App, message: Message) -> Vec<Effect> {
                 }]
             }
             Some(xray_page::XrayAction::ApplyDepth { appid, depth }) => {
+                let mut store_key = desktop::steam_preset_key(appid);
                 if let Some(row) = app.games.rows.iter_mut().find(|r| r.appid == appid) {
                     row.depth = depth;
+                    store_key = games_page::GamesState::row_store_key(row);
                 }
                 vec![E::SetLiveControl {
                     appid,
+                    store_key,
                     depth: Some(depth),
                     stereo_3d: None,
                     sbs: None,
@@ -516,12 +521,22 @@ pub fn update(app: &mut App, message: Message) -> Vec<Effect> {
                     depth,
                     stereo_3d,
                     sbs,
-                }) => vec![E::SetLiveControl {
-                    appid,
-                    depth,
-                    stereo_3d,
-                    sbs,
-                }],
+                }) => {
+                    let store_key = app
+                        .games
+                        .rows
+                        .iter()
+                        .find(|r| r.appid == appid)
+                        .map(games_page::GamesState::row_store_key)
+                        .unwrap_or_else(|| desktop::steam_preset_key(appid));
+                    vec![E::SetLiveControl {
+                        appid,
+                        store_key,
+                        depth,
+                        stereo_3d,
+                        sbs,
+                    }]
+                }
                 Some(games_page::Action::Undo(id)) => vec![E::Undo(id)],
                 Some(games_page::Action::SavePresets(store)) => vec![E::SavePresets(store)],
                 Some(games_page::Action::AnalyzeGame(appid)) => {
