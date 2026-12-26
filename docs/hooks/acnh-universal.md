@@ -8,7 +8,7 @@ Hook-point research and verified two-view stereo architecture for Animal Crossin
 | Guest versions | 3.0.3 first, then 3.0.2 (`main+` offsets; code at or after `0x31c3b50` is `0x10` lower in 3.0.2; code below `0x31c3b50` and all `.data` offsets match) |
 | Implementation | `games/acnh/stereo.cpp`, `runtime/src/nvn/nvn_stereo.h`, `runtime/src/nvn/nvn_stereo.cpp`, `runtime/src/nvn/nvn_cmd.cpp`, `runtime/src/nvn/nvn_image.cpp`, `runtime/src/nvn/nvn_replay.cpp`, `runtime/src/nvn/nvn_vk.cpp`, `runtime/src/nvn/nvn_present.cpp` |
 
-**How confirmed:** Static inspection of `ACNH-Universal` runtime/game sources and the 3.0.3 guest analysis binary (`main.bin`), followed by live probe runs (`probe/acnh-layer-jobs`, probes 1–14) and the clean stereo feature (`feat/stereo-sbs-864` / `ACNH-Universal#865`) verified at 30 fps on Xreal One Pro glasses (`3840x1080` Full-SBS).
+**How confirmed:** Static inspection of `ACNH-Universal` runtime/game sources and the 3.0.3 guest analysis binary (`main.bin`), followed by live probe runs (`probe/acnh-layer-jobs`, probes 1–14), the clean stereo feature (`ACNH-Universal#865`), and live-control + convergence/seam polish (`ACNH-Universal#866`) verified at locked `30.0` real fps on Xreal One Pro glasses (`3840x1080 @ 60 Hz` Full-SBS).
 
 ## 1. World render pass entry point (`agl::lyr::Renderer`)
 
@@ -56,13 +56,14 @@ Hook-point research and verified two-view stereo architecture for Animal Crossin
 | Mechanism | Role | Source Location | How confirmed |
 |---|---|---|---|
 | Untagged 2D tail replay | `c2D_Back`, `c3D_UI`, `c2D_Main`, `c2D_Post`, and the composite into the window texture are recorded once untagged after `c3D_Main`; `nvn_replay.cpp` replays that tail once as eye 0 and once as eye 1 onto the window texture's eye-1 twin | `runtime/src/nvn/nvn_replay.cpp` | Live probes 13, 14 (menus + interiors OK, 0 px UI disparity) |
-| 3D-only convergence shift | `stereo_shift_3d` applies `stereo_set_convergence` (`s * P00 / (2 * C)`) to each eye's final 3D image before the UI is drawn over it, leaving UI at screen depth | `runtime/src/nvn/nvn_stereo.cpp`, `games/acnh/stereo.cpp` | Live probe 14 |
+| 3D-only convergence shift | `stereo_shift_3d` applies an aspect-preserving horizontal crop-zoom (`stereo::convergence_crop`, `s * P00 / (2 * C)`) to each eye's final 3D image before the UI is drawn over it, eliminating inner-edge black seam strips and overlapping transfer-write clears while keeping UI at `0 px` disparity | `runtime/src/nvn/nvn_stereo.cpp`, `nvn_stereo_math.h`, `games/acnh/stereo.cpp` | Live verification on Xreal One Pro (`0` black seam columns at `depth=50` and `depth=100`) |
 
-## 6. Present path (Full-SBS composite)
+## 6. Present path & live control (`flat3d-live 1`, `#866`)
 
 | Mechanism | Role | Source Location | How confirmed |
 |---|---|---|---|
-| `gpu_present` & `stereo_present_source` | Composites the window texture (eye 0) on the left half and its eye-1 twin on the right half into a double-width source image, then presents via `VkImageBlit` or `present_pass_record` | `runtime/src/nvn/nvn_vk.cpp`, `nvn_present.cpp`, `nvn_stereo.cpp` | Live probes 12–14 + Xreal One Pro `3840x1080` glasses verification |
+| Direct dual-eye blit & `stereo_present_source` | On the standard SDR blit path, each eye blits directly from its own `VkImage` into its half of the swapchain (zero cross-eye seam bleed even on scaled Xwayland swapchains, no intermediate `g_sbs` copy); `present_pass` / `NX_DUMP_FRAMES` packs `g_sbs`. Loading, fade, and `stereo-3d=0` frames duplicate the centre image into both halves while SBS is active | `runtime/src/nvn/nvn_vk.cpp`, `nvn_present.cpp`, `nvn_stereo.cpp` | Live Xreal One Pro verification (`3840x1080` Wayland + `5760x1620` X11; `0` black seam columns) |
+| Live control poller (`FLAT3D_LIVE_CONTROL` / `FLAT3D_LIVE_DEPTH`) | Polls the `flat3d-live 1` record at most once every 500 ms with a fixed stack buffer (zero draw-path allocations, POSIX + Wine `Z:` path normalization). Maps `depth` `0..100` around `50 = base IPD` (`100 = 2x`), skips eye-1 recording when `stereo-3d=0` / `depth=0` (duplicated centre view) or `sbs=0` (ordinary single-image present) | `runtime/src/nvn/nvn_stereo_math.h`, `nvn_stereo.cpp`, `games/acnh/stereo.cpp`, `tests/stereo_test.cpp` | Unit tests + live `< 1 s` transitions on Xreal One Pro (`depth=50 -> 100 -> stereo-3d=0 -> depth=0 -> sbs=0 -> restored`) |
 
 ## Ruled out
 
