@@ -365,6 +365,7 @@ void RestoreAntiAliasing(std::uint8_t* rs) noexcept {
 }
 
 void HookCreateOrResizeTargets(void* rs, const void* cfg) {
+    SetUiOverlayResource(nullptr);
     if (g_hook_live.load(std::memory_order_acquire) &&
         g_config_ready.load(std::memory_order_acquire) && rs != nullptr) {
         auto& rig = GlobalRig();

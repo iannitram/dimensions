@@ -164,10 +164,13 @@ inline constexpr Site kSites[] = {
     {"MainViewIndexRead", SiteKind::RipRead,
      "48 63 3D ?? ?? ?? ?? 48 8B 6C F9 08 83 E7 03 80 3D ?? ?? ?? ?? 00", 0,
      "48 63 3D", ""},
-    // #530: VolumetricClouds takes its view index from `[rbp+0x04]` (set by HookVolumetricClouds).
+    // #530 / #550: VolumetricClouds takes its view index from `[rbp+0x04]` (set by
+    // HookVolumetricClouds) and encodes `((view_idx & 3) << 25) | 0x80020` via `ror ecx, 7` so
+    // View 1's bilateral cloud depth-upsample runs at `0x02080020` after View 1's GBuffer/depth
+    // instead of at View 0's `0x00080020` (1-view neutral where `[rbp+0x04] == 0`).
     {"VolumetricCloudsViewArg", SiteKind::Patch,
      "48 63 05 ?? ?? ?? ?? B9 20 00 08 00 48 89 BC 24 10 01 00 00 48 8B 6C C5 08", 0,
-     "48 63 05 21 27 CB 03", "48 63 45 04 90 90 90"},
+     "48 63 05 21 27 CB 03 B9 20 00 08 00", "8B 45 04 8D 88 00 10 00 04 C1 C9 07"},
     // #530: LookupViewSunLight tests bit 0 instead of `1 << view_index` (1-view neutral: r14d == 0)
     // so View 1 finds the active directional sun in VolClouds, VolFogResolve, and RenderLightsJob.
     {"LookupSunViewZero", SiteKind::Patch,
@@ -243,8 +246,12 @@ inline constexpr Site kSites[] = {
      "80 3D 12 D3 B9 07 00 74 59", "83 7C 24 70 00 74 5B 90 90"},
     {"SsaoJob", SiteKind::Patch,
      "0F 84 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 85 C0 0F 84 ?? ?? ?? ?? E8 ?? ?? ?? ?? 80 78 62 00", 0, "0F 84 88 00 00 00", "E9 89 00 00 00 90"},
-    {"SsaoMainPath", SiteKind::Patch,
-     "0F 95 C3 88 5C 24 68 E8 ?? ?? ?? ?? 48 85 C0", 0, "0F 95 C3", "30 DB 90"},
+    // #550 / #558: Bind the primary XeGTAO PSO (`[r15+0xa0]`) on View 1 while leaving `setne bl`
+    // intact so the engine's multi-view check downgrades View 1 from `r12d == 2` (single shared
+    // temporal AO history pair) to `r12d == 1` (2-pass spatial bilateral XeGTAO), keeping View 0's
+    // temporal AO history uncorrupted and skipping duplicate 1152x648 temporal dispatches.
+    {"SsaoMainPso", SiteKind::Patch,
+     "80 7C 24 68 00 74 59 49 8B 87 88 00 00 00 48 39 86 48 0D 00 00", 5, "74 59", "EB 59"},
     // #539: ScreenSpaceShadows clip-rect builder adds r8 (rect.y0) to x_max and rdx (rect.x0) to
     // y_min, causing View 1 (x0 > 0, y0 == 0) to early-exit when x0 + x_min >= y0 + x_max; swap
     // back to rdx + x_max and r8 + y_min (1-view neutral where x0 == y0 == 0).
