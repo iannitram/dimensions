@@ -61,8 +61,9 @@ pub const MIN_CONVERGENCE_M: f32 = 0.3;
 /// Maximum `mafia-convergence-m` setting in metres.
 pub const MAX_CONVERGENCE_M: f32 = 100.0;
 
-/// Default game-thread stereo initialization delay in milliseconds (`20000` ms).
-pub const DEFAULT_INIT_DELAY_MS: u32 = 20_000;
+/// Default minimum post-viewport settle time in milliseconds (`10000` ms) alongside the
+/// deterministic game-thread readiness gate (`#534`).
+pub const DEFAULT_INIT_DELAY_MS: u32 = 10_000;
 /// Minimum allowed `mafia-init-delay-ms` setting in milliseconds.
 pub const MIN_INIT_DELAY_MS: u32 = 1_000;
 /// Maximum allowed `mafia-init-delay-ms` setting in milliseconds.
@@ -213,7 +214,8 @@ impl MafiaSettings {
              fov_deg={}\n\
              convergence_m={}\n\
              swap_eyes=0\n\
-             hud_sbs={}\n",
+             hud_sbs={}\n\
+             ui_fix_aspect=1\n",
             self.init_delay_ms,
             format_decimal(self.ipd_mm),
             format_decimal(self.fov_deg),
@@ -269,12 +271,13 @@ impl RouteHandler for MafiaRoute {
 }
 
 /// Constructs the launch-time [`RouteEnv`] instructing Wine/Proton to prefer the staged local
-/// `dxgi.dll` proxy (`native,builtin`).
+/// `dxgi.dll` proxy (`native,builtin`) and requesting a `3840x1080` borderless/windowed surface
+/// for SteamOS Game Mode & Desktop Mode Full-SBS (`#534`).
 pub fn mafia_route_env() -> RouteEnv {
     RouteEnv {
         env: vec![("WINEDLLOVERRIDES".into(), "dxgi=n,b".into())],
         unset: Vec::new(),
-        args: Vec::new(),
+        args: vec!["-windowed".into(), "-ResX=3840".into(), "-ResY=1080".into()],
     }
 }
 
