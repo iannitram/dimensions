@@ -112,13 +112,22 @@ fn mafia_route_stages_reuses_and_undoes_byte_for_byte() {
         vec![("WINEDLLOVERRIDES".to_string(), "dxgi=n,b".to_string())]
     );
     assert_eq!(
+        env1.args,
+        vec![
+            "-windowed".to_string(),
+            "-ResX=3840".to_string(),
+            "-ResY=1080".to_string(),
+        ]
+    );
+    assert_eq!(
         fs::read(exe_dir.join("dxgi.dll")).unwrap(),
         b"MZ-fake-mafia-dxgi"
     );
     let ini = fs::read_to_string(exe_dir.join("flat3d-mafia.ini")).unwrap();
     assert!(ini.contains("enabled=1\n"));
-    assert!(ini.contains("init_delay_ms=20000\n"));
+    assert!(ini.contains("init_delay_ms=10000\n"));
     assert!(ini.contains("hud_sbs=1\n"));
+    assert!(ini.contains("ui_fix_aspect=1\n"));
     assert!(exe_dir.join(".flat3d-mafia").is_file());
 
     // Idempotent second apply reuses journal cleanly.
@@ -141,6 +150,7 @@ fn mafia_settings_to_ini_formats_cleanly() {
     assert!(text.contains("ipd_mm=64.0\n"));
     assert!(text.contains("fov_deg=0.0\n"));
     assert!(text.contains("convergence_m=2.0\n"));
-    assert!(text.contains("init_delay_ms=20000\n"));
+    assert!(text.contains("init_delay_ms=10000\n"));
     assert!(text.contains("hud_sbs=1\n"));
+    assert!(text.contains("ui_fix_aspect=1\n"));
 }
