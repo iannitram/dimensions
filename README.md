@@ -49,17 +49,25 @@ See [SPEC.md](SPEC.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/notes/DECISION
 | **Alan Wake 2** | Remedy Northlight (DX12) | Same-frame two-view `renderWorld` Full-SBS stereo running at 30+ real fps (FSR Quality) with per-eye temporal reset and dual-eye Coherent Gameface HUD + pause menu; finishing live-action Bink FMV verification, Epic SteamOS launcher discovery, and final chapter sign-off |
 | **Control Ultimate Edition** | Remedy Northlight (DX11 / DX12) | Verified hook map complete; Quiver-free `threshold` DX12 Full-SBS `version.dll` proxy built alongside the DX11 Geo-11 route for head-to-head on-device A/B evaluation |
 
-### Future games
+### Future games (post-1.0 backlog)
 
-Planned next targets across Unreal Engine 4/5, custom Square Enix engines, and remaining roadmap routes:
+Planned next targets across Unreal Engine 4/5, Northlight, custom Square Enix engines, and native Universal ports:
 
-- **Clair Obscur: Expedition 33** (Unreal Engine 5 / DX12 — candidate for the UE5 `-emulatestereo` + `dxgi.dll` camera & D3D12 per-eye HUD proxy architecture)
-- **Final Fantasy VII Rebirth** (Unreal Engine 4 / DX12)
-- **Crisis Core – Final Fantasy VII – Reunion** (Unreal Engine 4 / DX12)
-- **Final Fantasy XVI** (Square Enix custom engine / DX12)
-- **Final Fantasy XII: The Zodiac Age** (Square Enix custom engine / DX11)
-- **ACE COMBAT 7: SKIES UNKNOWN** (Unreal Engine 4 / DX11 — static `Nimbus` + `IStereoRenderingDevice` binary hook map complete; awaiting library drive mount and flight verification)
-- **Additional post-1.0 backlog:** *Planet of Lana*, *Forza Horizon 6*, *Uncharted: Legacy of Thieves Collection*
+- **PC / Proton targets:**
+  - **Final Fantasy VII Rebirth** (Unreal Engine 4 / DX12)
+  - **Control Resonant** (Remedy Northlight / DX12)
+  - **Clair Obscur: Expedition 33** (Unreal Engine 5 / DX12 — candidate for the UE5 `-emulatestereo` + `dxgi.dll` camera & D3D12 per-eye HUD proxy architecture)
+  - **Crisis Core – Final Fantasy VII – Reunion** (Unreal Engine 4 / DX12)
+  - **Final Fantasy XVI** (Square Enix custom engine / DX12)
+  - **Final Fantasy XII: The Zodiac Age** (Square Enix custom engine / DX11)
+  - **ACE COMBAT 7: SKIES UNKNOWN** (Unreal Engine 4 / DX11 — static `Nimbus` + `IStereoRenderingDevice` binary hook map complete; awaiting library drive mount and flight verification)
+  - **Additional PC backlog:** *Planet of Lana*, *Forza Horizon 6*, *Uncharted: Legacy of Thieves Collection*
+- **Native Universal ports (Linux native Full-SBS, same pattern as `ACNH-Universal`):**
+  - **Wipeout Universal**
+  - **The Legend of Zelda: Tears of the Kingdom Universal**
+  - **The Legend of Zelda: Ocarina of Time Universal**
+  - **inFAMOUS 1 & 2 Universal**
+  - **Super Mario Galaxy 1 & 2 Universal**
 
 ## Build and test
 
