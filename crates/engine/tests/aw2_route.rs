@@ -130,18 +130,40 @@ fn aw2_adds_missing_renderer_keys_and_undo_restores_the_original_bytes() {
         "m_eVSync",
         "m_eMotionBlur",
         "m_bFilmGrain",
+        "m_bVignette",
+        "m_bDepthOfField",
         "m_bLensDistortion",
         "m_eFSRFGMode",
         "m_eDLSSFGMode",
+        "m_iRenderResolutionX",
+        "m_iRenderResolutionY",
+        "m_eTargetFrameRate",
+        "m_eHighQualityPost",
+        "m_eShadowFilteringQuality",
+        "m_eEffectQuality",
+        "m_eScatteredEntityQuantity",
+        "m_eLodDetail",
+        "m_eLODDetail",
     ] {
         assert!(applied.get(key).is_some(), "missing {key}");
     }
     assert_eq!(applied["m_eVSync"], 0);
     assert_eq!(applied["m_eMotionBlur"], 0);
     assert!(!applied["m_bFilmGrain"].as_bool().unwrap());
+    assert!(!applied["m_bVignette"].as_bool().unwrap());
+    assert!(!applied["m_bDepthOfField"].as_bool().unwrap());
     assert!(!applied["m_bLensDistortion"].as_bool().unwrap());
     assert_eq!(applied["m_eFSRFGMode"], 0);
     assert_eq!(applied["m_eDLSSFGMode"], 0);
+    assert_eq!(applied["m_iRenderResolutionX"], 1920);
+    assert_eq!(applied["m_iRenderResolutionY"], 1080);
+    assert_eq!(applied["m_eTargetFrameRate"], 0);
+    assert_eq!(applied["m_eHighQualityPost"], 0);
+    assert_eq!(applied["m_eShadowFilteringQuality"], 0);
+    assert_eq!(applied["m_eEffectQuality"], 0);
+    assert_eq!(applied["m_eScatteredEntityQuantity"], 0);
+    assert_eq!(applied["m_eLodDetail"], 0);
+    assert_eq!(applied["m_eLODDetail"], 0);
     undo::undo_game(&data, APPID).unwrap();
     assert_eq!(fs::read(renderer).unwrap(), original);
 }

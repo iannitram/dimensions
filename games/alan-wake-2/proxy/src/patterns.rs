@@ -8,7 +8,7 @@
 //!    [`verify_exe_and_image`] checks `AlanWake2.exe`'s exact byte length (`61,416,960`) and
 //!    SHA-256 digest (`09135f128c07cfa4598b22dd4754a98b2c1f4ff816bfcb1e336ecfb4462b4163`) before
 //!    checking every hook prologue in the mapped PE image.
-//! 2. **Verified Rows Only**: [`VERIFIED_HOOKS`] contains strictly the 13 `verified` hook rows
+//! 2. **Verified Rows Only**: [`VERIFIED_HOOKS`] contains strictly the 14 `verified` hook rows
 //!    (plus the `verified` `Present` call-site and active command-list acquire/release helper
 //!    signatures) from `docs/hooks/epic-alan-wake-2.md`. Zero rows marked `lead` appear here.
 
@@ -72,7 +72,7 @@ pub const FSR3_RESET_SITE_RVA: usize = 0x22672fd;
 /// Unique 7-byte instruction signature at [`FSR3_RESET_SITE_RVA`] (matches once in Epic `1.2.11`).
 pub const FSR3_RESET_SITE_PATTERN: &str = "C6 05 C7 80 90 01 01";
 
-/// Strongly typed identifier for each of the 13 `verified` Northlight hook points in
+/// Strongly typed identifier for each of the 14 `verified` Northlight hook points in
 /// `docs/hooks/epic-alan-wake-2.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HookId {
@@ -88,6 +88,8 @@ pub enum HookId {
     RenderWorldInternal,
     /// Render-submission queue drain (`p25` callee #4; preserves Queue A/B across Pass 1 -> Pass 2)
     SubmissionQueueDrain,
+    /// Render-graph Queue C pass registration & count drain (`renderWorldInternal` epilogue)
+    RgQueueCDrain,
     /// `rend::View::setWorldToView`
     RendViewSetWorldToView,
     /// `m::View::setWorldToView`
@@ -205,6 +207,21 @@ pub const SUBMISSION_QUEUE_DRAIN: HookSpec = HookSpec {
     prologue_len: 15,
 };
 
+/// Row 1c (`verified`): Render-graph Queue C pass registration & count drain (`0x22633ef`).
+/// Registers Queue C (`[this+0x28]`, `u32` count `[this+0x30]`) custom passes + dependency edges
+/// before `RenderGraph::Execute`, then zeroes `[this+0x30] = 0` at `0x23488b2`. Preserved across
+/// Pass 1 -> Pass 2 so both eyes receive identical water puddle and foreground particle passes.
+/// Prologue instructions (`14` bytes, position-independent):
+/// `48 89 54 24 10` (5B) + `48 89 4C 24 08` (5B) + `53 55 56 57` (4B).
+pub const RG_QUEUE_C_DRAIN: HookSpec = HookSpec {
+    id: HookId::RgQueueCDrain,
+    symbol: "rg_queue_c_drain",
+    step: "W4",
+    rva: 0x2348390,
+    pattern: "48 89 54 24 10 48 89 4C 24 08 53 55 56 57 41 54 41 55 41 56 41 57 48 81 EC 88 00 00 00 4C 8B C9",
+    prologue_len: 14,
+};
+
 /// Row 2 (`verified`): `rend::View::setWorldToView`.
 /// Prologue instructions (`19` bytes, position-independent):
 /// `48 8B C4` (3B) + `48 89 58 08` (4B) + `55` (1B) + `48 8D 68 A1` (4B) +
@@ -293,14 +310,15 @@ pub const SWAPCHAIN_CREATE_FN: HookSpec = HookSpec {
     prologue_len: 15,
 };
 
-/// Complete array of all 13 `verified` hook points in `docs/hooks/epic-alan-wake-2.md`.
-pub const VERIFIED_HOOKS: [HookSpec; 13] = [
+/// Complete array of all 14 `verified` hook points in `docs/hooks/epic-alan-wake-2.md`.
+pub const VERIFIED_HOOKS: [HookSpec; 14] = [
     RENDER_WORLD,
     RENDER_HUD,
     COHERENT_CREATE_VIEW,
     COHERENT_RESIZE_VIEW,
     RENDER_WORLD_INTERNAL,
     SUBMISSION_QUEUE_DRAIN,
+    RG_QUEUE_C_DRAIN,
     REND_VIEW_SET_WORLD_TO_VIEW,
     M_VIEW_SET_WORLD_TO_VIEW,
     REND_VIEW_SET_VIEW_TO_WORLD,
@@ -588,6 +606,7 @@ pub struct VerifiedHooks {
     pub coherent_resize_view: usize,
     pub render_world_internal: usize,
     pub submission_queue_drain: usize,
+    pub rg_queue_c_drain: usize,
     pub rend_view_set_world_to_view: usize,
     pub m_view_set_world_to_view: usize,
     pub rend_view_set_view_to_world: usize,
@@ -744,6 +763,7 @@ pub fn verify_mapped_signatures(mapped_image: &[u8]) -> Result<VerifiedHooks, Ve
         coherent_resize_view: COHERENT_RESIZE_VIEW.rva,
         render_world_internal: RENDER_WORLD_INTERNAL.rva,
         submission_queue_drain: SUBMISSION_QUEUE_DRAIN.rva,
+        rg_queue_c_drain: RG_QUEUE_C_DRAIN.rva,
         rend_view_set_world_to_view: REND_VIEW_SET_WORLD_TO_VIEW.rva,
         m_view_set_world_to_view: M_VIEW_SET_WORLD_TO_VIEW.rva,
         rend_view_set_view_to_world: REND_VIEW_SET_VIEW_TO_WORLD.rva,
@@ -801,7 +821,7 @@ mod tests {
 
     #[test]
     fn all_verified_hooks_parse_and_have_safe_x64_trampoline_prologues() {
-        assert_eq!(VERIFIED_HOOKS.len(), 13);
+        assert_eq!(VERIFIED_HOOKS.len(), 14);
         for spec in &VERIFIED_HOOKS {
             let pat = MaskedPattern::parse(spec.pattern).expect(spec.symbol);
             assert!(
@@ -878,6 +898,7 @@ mod tests {
         assert_eq!(verified.release_active_cmd_list, 0x11c3e70);
         assert_eq!(verified.render_world_internal, 0x225ab60);
         assert_eq!(verified.submission_queue_drain, 0x23480f0);
+        assert_eq!(verified.rg_queue_c_drain, 0x2348390);
         assert_eq!(verified.device_present_fn, 0x204b4e0);
         assert_eq!(verified.fsr3_reset_flag, 0x3b6f3cb);
 
