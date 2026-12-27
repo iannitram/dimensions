@@ -89,7 +89,7 @@ fn settings_change_undoes_then_reapplies_and_updates_env() {
 }
 
 #[test]
-fn aw2_route_on_steam_is_tagged_not_built_and_errors_are_codes() {
+fn aw2_route_requires_staged_proxy_dll_and_errors_are_codes() {
     let (_root, p, game) = ready("ensure-aw2-steam");
     let mut runner = FakeRunner::new();
     let err = injectors::ensure_applied(
@@ -100,7 +100,7 @@ fn aw2_route_on_steam_is_tagged_not_built_and_errors_are_codes() {
         &mut runner,
     )
     .unwrap_err();
-    assert!(err.starts_with("not-built: "), "{err}");
+    assert!(err.starts_with("not-found: "), "{err}");
     assert!(flat3d_inject::api::ERROR_CODES
         .iter()
         .any(|c| err.starts_with(&format!("{c}: "))));

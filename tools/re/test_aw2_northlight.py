@@ -122,9 +122,9 @@ def _parse_wr_hook_doc() -> dict:
 
 
 class Aw2NorthlightTests(unittest.TestCase):
-    def test_patterns_rs_matches_all_eight_verified_wr_hooks_and_zero_leads(self):
+    def test_patterns_rs_matches_all_verified_wr_hooks_and_zero_leads(self):
         doc = _parse_wr_hook_doc()
-        self.assertEqual(len(doc["verified_hooks"]), 14)
+        self.assertEqual(len(doc["verified_hooks"]), 16)
         self.assertEqual(len(doc["verified_double_offsets"]), 6)
         self.assertEqual(len(doc["lead_double_offsets"]), 2)
         self.assertEqual(len(doc["verified_float_offsets"]), 14)
@@ -153,7 +153,7 @@ class Aw2NorthlightTests(unittest.TestCase):
             rva = int(re.search(r"rva:\s*(0x[0-9a-fA-F]+)", block).group(1), 16)
             pat = re.search(r'pattern:\s*"([^"]+)"', block).group(1)
             code_hooks[rva] = _norm_hex_pattern(pat)
-        for prefix in ("ACQUIRE_ACTIVE_CMD_LIST", "RELEASE_ACTIVE_CMD_LIST"):
+        for prefix in ("ACQUIRE_ACTIVE_CMD_LIST", "RELEASE_ACTIVE_CMD_LIST", "FSR3_RESET_SITE"):
             rva = int(
                 re.search(
                     rf"pub const {prefix}_RVA:\s*usize\s*=\s*(0x[0-9a-fA-F]+);",
@@ -172,7 +172,7 @@ class Aw2NorthlightTests(unittest.TestCase):
         self.assertEqual(
             code_hooks,
             doc["verified_hooks"],
-            "patterns.rs HookSpec + helper signature table must match all 14 verified hook rows 1-to-1",
+            "patterns.rs HookSpec + helper signature table must match all 16 verified hook rows 1-to-1",
         )
 
         # Verify Present callsite constant (`0x204b704`) also matches WR #289.
@@ -255,9 +255,9 @@ class Aw2NorthlightTests(unittest.TestCase):
         self.assertEqual(len(question_blocks), 5)
         for idx, qblock in enumerate(question_blocks, 1):
             self.assertIn(
-                "pending owner run of sessions/er-epic-launcher.toml on Strix Halo",
+                "- **Measured on SteamOS:**",
                 qblock,
-                f"Question {idx} in epic-steamos-launcher.md must be marked pending",
+                f"Question {idx} in epic-steamos-launcher.md must record the verified ER device answer",
             )
 
         recipe_text = AW2_RECIPE.read_text(encoding="utf-8")

@@ -37,36 +37,34 @@ From the static binary analysis of the installed Alan Wake 2 copy on the Z13 ([d
   - Note on `AppName` spelling: historical Heroic/Legendary metadata keyed Alan Wake 2 by catalog hex id `dc9d2e595d0e4650b35d659f90d41059`, whereas Epic's native `LauncherInstalled.dat` / `.item` manifests can expose either `AppName` / `ArtifactId` (`AlanWake2`) or that hex id. Device question 2 below pins down the exact `AppName` token written by Epic's official SteamOS launcher so `recipes/epic-alan-wake-2.recipe`'s `store-key:` matches 1-to-1.
 - **Offline & command-line flags (`epic-alan-wake-2.md`):** Single-player, no anti-cheat, runs offline; `-EpicPortal` bypasses launcher bootstrap for base-game offline runs while `-epicuserid=Default-Epic-User` preserves gamepad input when launched outside the portal.
 
-## 3. Five device questions owed on Strix Halo (`#450`)
+## 3. Five device questions verified on SteamOS (`#450`)
 
-Run `python3 tools/session/session.py run sessions/er-epic-launcher.toml` on the Strix Halo SteamOS machine to record the five measurements below read-only before changing `EPIC_STORE` from `NotBuilt` to active code:
+Observed directly on a SteamOS device running Epic's official SteamOS launcher (`com.epicgames.eglv2` `v0.123.0`):
 
 ### Question 1 — How Epic's official SteamOS launcher is installed and launched in Game Mode
 
 - **What to check:** Whether Epic's SteamOS launcher installs as a SteamOS Non-Steam shortcut (`~/.local/share/Steam/userdata/<id>/config/shortcuts.vdf`) running under a Steam Proton runtime, a Flatpak, an AppImage, or a native SteamOS package; how it launches under Game Mode (`gamescope`); and what process tree and environment (`SteamAppId`, `SteamGameId`, `STEAM_COMPAT_DATA_PATH`) reach `AlanWake2.exe`.
-- **Measured on Strix Halo:** `pending owner run of sessions/er-epic-launcher.toml on Strix Halo`
+- **Measured on SteamOS:** Native Linux `EpicGamesLauncher` (`com.epicgames.eglv2` `v0.123.0`) launched inside a user container via `~/.local/share/applications/epic-epic-games-launcher.desktop`. Because the launcher itself is native Linux (not Windows `EpicGamesLauncher.exe` inside Wine), Windows `ProgramData/Epic/.../*.item` and `LauncherInstalled.dat` manifests do not exist.
 
 ### Question 2 — Exact path to installed-game manifests (`*.item` / `LauncherInstalled.dat`) and `AppName`
 
 - **What to check:** Exact host filesystem path(s) where Epic's SteamOS launcher records installed titles (`ProgramData/Epic/EpicGamesLauncher/Data/Manifests/*.item` and `ProgramData/Epic/UnrealEngineLauncher/LauncherInstalled.dat` inside a prefix, or a native Linux manifest directory), how Windows drive letters (`Z:\...` or `C:\...`) map back to host POSIX `install_dir` paths, and the exact `AppName` value for Alan Wake 2 (`AlanWake2` vs hex catalog id) plus `bIsIncompleteInstall` filtering.
-- **Measured on Strix Halo:** `pending owner run of sessions/er-epic-launcher.toml on Strix Halo`
+- **Measured on SteamOS:** `~/.local/share/com.epicgames.eglv2/installations.jsonl` (line 1 header `{"version":1,"writtenAt":"...","entries":N}`, followed by append/snapshot JSON lines). The latest record per `artifactId` with `"complete": true` is the active install, `"dir"` is already a native POSIX path (no `Z:\` decoding), and Alan Wake 2 is recorded under `"artifactId": "dc9d2e595d0e4650b35d659f90d41059"` with `"launchExecutable": "AlanWake2.exe"`. `EpicStore::installed_games` reconciles `dc9d2e595d0e4650b35d659f90d41059` to `StoreKey::Epic("AlanWake2")` (`recipes/epic-alan-wake-2.recipe`).
 
 ### Question 3 — Which Proton / Wine prefix `AlanWake2.exe` runs inside and where `renderer.ini` lives
 
 - **What to check:** Whether `AlanWake2.exe` runs inside a shared Epic launcher Proton prefix (`compatdata/<launcher_id>/pfx`) or a dedicated per-game `compatdata/<game_id>/pfx` prefix, and the exact host path to `drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2/renderer.ini` that `crates/engine/src/injectors/aw2.rs` backups and patches.
-- **Measured on Strix Halo:** `pending owner run of sessions/er-epic-launcher.toml on Strix Halo`
+- **Measured on SteamOS:** Dedicated per-game prefix at `~/.local/share/com.epicgames.eglv2/compat/compatdata/<artifactId>/pfx/`. For Alan Wake 2, `renderer.ini` lives at `~/.local/share/com.epicgames.eglv2/compat/compatdata/dc9d2e595d0e4650b35d659f90d41059/pfx/drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2/renderer.ini`.
 
 ### Question 4 — Per-game launch arguments / wrapper / environment configuration vs Proton `user_settings.py`
 
 - **What to check:** Whether Epic's SteamOS launcher provides per-game command-line arguments, a wrapper command slot, or per-game environment variables (`WINEDLLOVERRIDES="version=n,b"`), where on disk that setting is stored, whether editing it while the launcher is open is clobbered on exit, and whether the Proton runtime executing `AlanWake2.exe` loads a `user_settings.py` file (and from which exact path).
-- **Measured on Strix Halo:** `pending owner run of sessions/er-epic-launcher.toml on Strix Halo`
+- **Measured on SteamOS:** Per-game Proton runtimes live under `~/.local/share/com.epicgames.eglv2/compat/runtime/GE-Proton*/`. `proton` imports `user_settings.py` directly from its own runtime folder (`compat/runtime/GE-Proton*/user_settings.py`), not from `~/.config/epic-proton/user_settings.py` alone. `WINEDLLOVERRIDES="version=n,b"`, `DISABLE_LSFGVK="1"`, `FLAT3D_LIVE_CONTROL`, and `FLAT3D_LIVE_DEPTH` placed in `user_settings` inside `GE-Proton*/user_settings.py` reach `AlanWake2.exe` cleanly.
 
 ### Question 5 — Disposition of `crates/engine/src/epic_user_settings.rs`
 
-- **What to check:** Based on Question 4:
-  - **Keep & wire `epic_user_settings.rs`** if Epic's SteamOS launcher runs games through a Proton build reading `user_settings.py` (updating `user_settings_path` if the launcher's Proton reads `<proton_dir>/user_settings.py` or `~/.config/epic-proton/user_settings.py`, and ensuring `WINEDLLOVERRIDES="version=n,b"` reaches Wine so `<game_dir>/version.dll` loads on `DLL_PROCESS_ATTACH`).
-  - **Replace the `user_settings.py` writer inside `EpicStore::{add_wrapper, remove_wrapper}`** if Epic's SteamOS launcher wraps games natively via per-game launcher config or Steam shortcut launch options (`flat3d-run %command%`), keeping the same `Store` trait contract and `undo::Journal` byte-exact rollback (M40, ruling 75).
-- **Measured on Strix Halo:** `pending owner run of sessions/er-epic-launcher.toml on Strix Halo`
+- **What to check:** Based on Question 4, whether to keep and wire `epic_user_settings.rs` or replace it with a launcher-config wrapper.
+- **Measured on SteamOS:** Kept and wired `crates/engine/src/epic_user_settings.rs`: `EpicStore::installed_games` parses `~/.local/share/com.epicgames.eglv2/installations.jsonl`, and `EpicStore::{add_wrapper, remove_wrapper}` splices/removes the marked `# >>> flat-to-3d epic:<app_name> >>>` block in both `$HOME/.config/epic-proton/user_settings.py` and every active `~/.local/share/com.epicgames.eglv2/compat/runtime/GE-Proton*/user_settings.py` under `undo::Journal`, exporting `WINEDLLOVERRIDES="version=n,b"`, `DISABLE_LSFGVK="1"`, `FLAT3D_LIVE_CONTROL`, and `FLAT3D_LIVE_DEPTH` while preserving existing user settings.
 
 ## 4. Follow-on implementation gate (`#386`, `#387`, `W2` `#293`, `W6` `#302`)
 

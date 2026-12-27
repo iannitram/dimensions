@@ -16,10 +16,10 @@
 //!    installation past `DllMain`'s PEB loader lock via `InitOnceExecuteOnce`.
 //! 2. **Ruling 52 — SHA-256 & byte-signature gate ([`patterns`])**:
 //!    Verifies `AlanWake2.exe` matches Epic `1.2.11` (`61,416,960` bytes, SHA-256
-//!    `09135f128c07cfa4598b22dd4754a98b2c1f4ff816bfcb1e336ecfb4462b4163`) and every one of the 12
-//!    `verified` hook RVAs (plus Present call-site and active command-list helpers) in
-//!    `docs/hooks/epic-alan-wake-2.md` carries its exact machine-code signature before patching a
-//!    single byte. Any build mismatch refuses cleanly to flat.
+//!    `09135f128c07cfa4598b22dd4754a98b2c1f4ff816bfcb1e336ecfb4462b4163`) and every one of the 13
+//!    `verified` hook RVAs (plus Present call-site, FSR3 reset site, and active command-list
+//!    helpers) in `docs/hooks/epic-alan-wake-2.md` carries its exact machine-code signature before
+//!    patching a single byte. Any build mismatch refuses cleanly to flat.
 //! 3. **W3 (`#299`) — `rend::View` double & float stereo camera shift ([`view_stereo`])**:
 //!    Offsets `view_to_world` (`+0x70`) laterally along its Row 0 right vector by
 //!    `eye_sign * 0.5 * ipd_m`, updates `view_point` (`+0xb8`), inverts `4x3` into `world_to_view`
@@ -32,9 +32,11 @@
 //!    Never uses alternate-eye rendering (ruling 78). On a `3840x1080` Full-SBS swapchain,
 //!    `detour_render_world` renders both real views (`Eye::Left` then `Eye::Right`) in the same
 //!    frame at `1920x1080` eye output (configurable `render_scale`, default `2/3` = `1280x720`
-//!    FSR Quality to clear `>= 30 real fps`, ruling 66), shifting `frame_params` directly per eye
-//!    and signaling Northlight's camera-cut temporal-reset flag (`0x38a4962`) so FSR3 / volumetric
-//!    fog / GI history never bleeds across eyes. `Eye::Left` is captured on Northlight's active
+//!    FSR Quality to clear `>= 30 real fps`, ruling 66), shifting `frame_params` directly per eye,
+//!    signaling Northlight's FSR3/TAA-only temporal-reset byte (`0x3b6f3cb`, decoded from
+//!    `0x22672fd`) so FSR3 history never bleeds across eyes while volumetric fog stays smooth, and
+//!    preserving render-submission queues across Pass 1 -> Pass 2 (`0x23480f0`) so ground puddles
+//!    and dynamic decals match in both eyes. `Eye::Left` is captured on Northlight's active
 //!    `ID3D12GraphicsCommandList` (`0x11c3d80`/`0x11c3e70`), `endOfFrame` copies `Eye::Right` into
 //!    `[1920..3840)`, and `sbs_d3d12` blits `Eye::Left` into `[0..1920)` at `Present` with exact
 //!    sRGB OETF matching.
@@ -49,6 +51,7 @@
 //! `x86_64-pc-windows-msvc`.
 
 pub mod config;
+pub mod live_control;
 pub mod patterns;
 pub mod view_stereo;
 

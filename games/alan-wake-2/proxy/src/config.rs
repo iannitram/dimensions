@@ -76,8 +76,9 @@ impl ShiftMode {
 /// Minimum allowed interpupillary distance in millimeters (`40.0` mm).
 pub const MIN_IPD_MM: f64 = 40.0;
 
-/// Maximum allowed interpupillary distance in millimeters (`85.0` mm).
-pub const MAX_IPD_MM: f64 = 85.0;
+/// Maximum allowed interpupillary distance in millimeters (`128.0` mm, matching recipe `depth-max: 100`
+/// = `2.0x` `DEFAULT_IPD_MM` when `depth-default: 50`).
+pub const MAX_IPD_MM: f64 = 128.0;
 
 /// Default interpupillary distance in millimeters (`64.0` mm = `0.064` m).
 pub const DEFAULT_IPD_MM: f64 = 64.0;
@@ -116,7 +117,7 @@ pub const CONFIG_FILENAME: &str = "flat3d-aw2.ini";
 pub struct StereoConfig {
     /// Master enable flag (`false` leaves `version.dll` as a pure pass-through forwarder).
     pub enabled: bool,
-    /// Interpupillary distance in millimeters, clamped to `[40.0, 85.0]`.
+    /// Interpupillary distance in millimeters, clamped to `[40.0, 128.0]`.
     pub ipd_mm: f64,
     /// Zero-parallax convergence plane distance in Northlight world meters, clamped to
     /// `[0.3, 50.0]`.
@@ -323,7 +324,7 @@ mod tests {
             ; secondary comment
             [stereo]
             enabled = yes
-            ipd_mm = 120.0 # clamped to 85.0
+            ipd_mm = 160.0 # clamped to 128.0
             convergence_m = 0.05 ; clamped to 0.3
             mode = left
             sbs_width = 3840

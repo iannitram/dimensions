@@ -32,11 +32,12 @@ use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 
 use crate::config::{ShiftMode, StereoConfig, CONFIG_FILENAME};
+use crate::live_control::{LiveControl, LiveControlPoller};
 use crate::patterns::{
     self, HookSpec, ACQUIRE_ACTIVE_CMD_LIST_RVA, COHERENT_CREATE_VIEW, COHERENT_RESIZE_VIEW,
     DEVICE_PRESENT_FN, RELEASE_ACTIVE_CMD_LIST_RVA, RENDER_HUD, RENDER_WORLD,
     RENDER_WORLD_INTERNAL, REND_VIEW_SET_VIEW_TO_WORLD, REND_VIEW_SET_WORLD_TO_VIEW,
-    SET_VIEW_TO_CLIP, SWAPCHAIN_CREATE_FN, X64_ABS_JMP_LEN,
+    SET_VIEW_TO_CLIP, SUBMISSION_QUEUE_DRAIN, SWAPCHAIN_CREATE_FN, X64_ABS_JMP_LEN,
 };
 use crate::sbs_d3d12;
 use crate::view_stereo::{
@@ -105,12 +106,19 @@ const STORAGE_DEVICE_SEEK_PENALTY_PROPERTY: u32 = 7;
 const STORAGE_DEVICE_TRIM_PROPERTY: u32 = 8;
 
 static ORIG_DEVICE_IO_CONTROL: AtomicUsize = AtomicUsize::new(0);
+static ORIG_GET_CLIENT_RECT: AtomicUsize = AtomicUsize::new(0);
+static ORIG_GET_MONITOR_INFO_A: AtomicUsize = AtomicUsize::new(0);
 static LOGGED_SSD_SPOOF: AtomicBool = AtomicBool::new(false);
+static LOGGED_CLIENT_RECT_CLAMP: AtomicBool = AtomicBool::new(false);
+static LOGGED_MONITOR_INFO_CLAMP: AtomicBool = AtomicBool::new(false);
 static ORIG_RENDER_WORLD: AtomicUsize = AtomicUsize::new(0);
 static ORIG_RENDER_HUD: AtomicUsize = AtomicUsize::new(0);
 static ORIG_COHERENT_CREATE_VIEW: AtomicUsize = AtomicUsize::new(0);
 static ORIG_COHERENT_RESIZE_VIEW: AtomicUsize = AtomicUsize::new(0);
 static ORIG_RENDER_WORLD_INTERNAL: AtomicUsize = AtomicUsize::new(0);
+static ORIG_SUBMISSION_QUEUE_DRAIN: AtomicUsize = AtomicUsize::new(0);
+static IN_TWO_VIEW_PASS1: AtomicBool = AtomicBool::new(false);
+static LOGGED_QUEUE_REPLAY: AtomicBool = AtomicBool::new(false);
 static LOGGED_HUD_DUPLICATION: AtomicBool = AtomicBool::new(false);
 static LOGGED_COHERENT_CLAMP: AtomicBool = AtomicBool::new(false);
 static TWO_VIEW_FRAMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -120,9 +128,14 @@ static ORIG_SET_VIEW_TO_CLIP: AtomicUsize = AtomicUsize::new(0);
 static ORIG_DEVICE_PRESENT: AtomicUsize = AtomicUsize::new(0);
 static ORIG_SWAPCHAIN_CREATE: AtomicUsize = AtomicUsize::new(0);
 static MODULE_BASE: AtomicUsize = AtomicUsize::new(0);
+static FSR3_RESET_FLAG_RVA: AtomicUsize = AtomicUsize::new(0);
 static LEFT_EYE_CAPTURED: AtomicBool = AtomicBool::new(false);
+static HAS_VALID_LEFT_TEX: AtomicBool = AtomicBool::new(false);
 static LOGGED_STAGE2_PROBE: AtomicBool = AtomicBool::new(false);
 static LOGGED_PRESENT_PROBE: AtomicBool = AtomicBool::new(false);
+static LOGGED_M40_SBS_OFF: AtomicBool = AtomicBool::new(false);
+static LOGGED_FLAT_MIRROR: AtomicBool = AtomicBool::new(false);
+static LIVE_CONTROL: OnceLock<Mutex<LiveControlPoller>> = OnceLock::new();
 static FPS_WINDOW_START: OnceLock<Mutex<std::time::Instant>> = OnceLock::new();
 
 /// Previous key-down edge state for `VK_F8` and `VK_F9`.
@@ -159,6 +172,7 @@ type RenderWorldInternalFn = unsafe extern "C" fn(
     dir_light: *mut c_void,
     frame_capture: *const c_void,
 ) -> u64;
+type SubmissionQueueDrainFn = unsafe extern "C" fn(this: *mut c_void, arg1: *mut c_void);
 
 type ViewSetMatrixFn = unsafe extern "C" fn(this: *mut u8, matrix: *const c_void) -> *mut u8;
 type DevicePresentFn =
@@ -415,6 +429,20 @@ fn install_northlight_hooks() {
 
     let _ = STEREO_STATE.set(Mutex::new(StereoStateMachine::new(config.clone())));
     let _ = SWAPCHAIN_TRACKER.set(Mutex::new(SwapchainTracker::default()));
+    FSR3_RESET_FLAG_RVA.store(verified.fsr3_reset_flag, Ordering::Release);
+    let poller = LiveControlPoller::from_env();
+    let init_live = poller.current();
+    let live_path_desc = poller
+        .path()
+        .map_or_else(|| "<none>".to_string(), |p| p.display().to_string());
+    let _ = LIVE_CONTROL.set(Mutex::new(poller));
+    log_line(&format!(
+        "flat3d-aw2-proxy: M41 live control init path={live_path_desc} depth={} stereo_3d={} sbs={} fsr3_reset_rva=0x{:x}",
+        init_live.depth,
+        init_live.stereo_3d,
+        init_live.sbs,
+        verified.fsr3_reset_flag,
+    ));
 
     let mut slab_offset = 0usize;
     // SAFETY: all 10 detour targets passed SHA-256 and exact prologue signature verification above,
@@ -465,6 +493,15 @@ fn install_northlight_hooks() {
                 &mut slab_offset,
             )?;
             ORIG_RENDER_WORLD_INTERNAL.store(t_rwi, Ordering::Release);
+
+            let t_drain = install_detour(
+                module_base,
+                &SUBMISSION_QUEUE_DRAIN,
+                detour_submission_queue_drain as *const () as usize,
+                slab,
+                &mut slab_offset,
+            )?;
+            ORIG_SUBMISSION_QUEUE_DRAIN.store(t_drain, Ordering::Release);
 
             let t_w2v = install_detour(
                 module_base,
@@ -523,12 +560,13 @@ fn install_northlight_hooks() {
 
     match result {
         Ok(()) => log_line(&format!(
-            "flat3d-aw2-proxy: verified Epic {} SHA-256 {}; installed Northlight hooks (rw=0x{:x}, hud=0x{:x}, rwi=0x{:x}, w2v=0x{:x}, v2w=0x{:x}, v2c=0x{:x}, present=0x{:x}, swapchain=0x{:x}) mode={} ipd_mm={:.1} conv_m={:.2} render_scale={:.3}",
+            "flat3d-aw2-proxy: verified Epic {} SHA-256 {}; installed Northlight hooks (rw=0x{:x}, hud=0x{:x}, rwi=0x{:x}, drain=0x{:x}, w2v=0x{:x}, v2w=0x{:x}, v2c=0x{:x}, present=0x{:x}, swapchain=0x{:x}) mode={} ipd_mm={:.1} conv_m={:.2} render_scale={:.3}",
             patterns::EXPECTED_EPIC_BUILD,
             patterns::EXPECTED_EXE_SHA256,
             verified.render_world,
             verified.render_hud,
             verified.render_world_internal,
+            verified.submission_queue_drain,
             verified.rend_view_set_world_to_view,
             verified.rend_view_set_view_to_world,
             verified.set_view_to_clip,
@@ -612,8 +650,86 @@ unsafe extern "system" fn detour_device_io_control(
     )
 }
 
-/// Walks `AlanWake2.exe`'s PE64 import directory and patches `KERNEL32.dll!DeviceIoControl` to
-/// [`detour_device_io_control`].
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct WinRect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct WinMonitorInfo {
+    cb_size: u32,
+    rc_monitor: WinRect,
+    rc_work: WinRect,
+    dw_flags: u32,
+}
+
+type GetClientRectFn = unsafe extern "system" fn(*mut c_void, *mut WinRect) -> i32;
+type GetMonitorInfoAFn = unsafe extern "system" fn(*mut c_void, *mut WinMonitorInfo) -> i32;
+
+fn clamp_inflated_32_9_rect(r: &mut WinRect) -> Option<(i32, i32)> {
+    let w = r.right.saturating_sub(r.left);
+    let h = r.bottom.saturating_sub(r.top);
+    if w > 3840 && h > 1080 && (i64::from(w) * 9 == i64::from(h) * 32) {
+        r.right = r.left.saturating_add(3840);
+        r.bottom = r.top.saturating_add(1080);
+        Some((w, h))
+    } else {
+        None
+    }
+}
+
+unsafe extern "system" fn detour_get_client_rect(hwnd: *mut c_void, rect: *mut WinRect) -> i32 {
+    let orig_addr = ORIG_GET_CLIENT_RECT.load(Ordering::Acquire);
+    if orig_addr == 0 {
+        return 0;
+    }
+    let orig: GetClientRectFn = std::mem::transmute(orig_addr);
+    let ok = orig(hwnd, rect);
+    if ok != 0 && !rect.is_null() {
+        if let Some((w, h)) = clamp_inflated_32_9_rect(&mut *rect) {
+            if !LOGGED_CLIENT_RECT_CLAMP.swap(true, Ordering::AcqRel) {
+                log_line(&format!(
+                    "flat3d-aw2-proxy: clamped GetClientRect {w}x{h} -> 3840x1080 (Xwayland fractional-scale guard)"
+                ));
+            }
+        }
+    }
+    ok
+}
+
+unsafe extern "system" fn detour_get_monitor_info_a(
+    hmon: *mut c_void,
+    lpmi: *mut WinMonitorInfo,
+) -> i32 {
+    let orig_addr = ORIG_GET_MONITOR_INFO_A.load(Ordering::Acquire);
+    if orig_addr == 0 {
+        return 0;
+    }
+    let orig: GetMonitorInfoAFn = std::mem::transmute(orig_addr);
+    let ok = orig(hmon, lpmi);
+    if ok != 0 && !lpmi.is_null() && (*lpmi).cb_size >= std::mem::size_of::<WinMonitorInfo>() as u32
+    {
+        let c1 = clamp_inflated_32_9_rect(&mut (*lpmi).rc_monitor);
+        let c2 = clamp_inflated_32_9_rect(&mut (*lpmi).rc_work);
+        if let Some((w, h)) = c1.or(c2) {
+            if !LOGGED_MONITOR_INFO_CLAMP.swap(true, Ordering::AcqRel) {
+                log_line(&format!(
+                    "flat3d-aw2-proxy: clamped GetMonitorInfoA {w}x{h} -> 3840x1080 (Xwayland fractional-scale guard)"
+                ));
+            }
+        }
+    }
+    ok
+}
+
+/// Walks `AlanWake2.exe`'s PE64 import directory and patches `KERNEL32.dll!DeviceIoControl`
+/// (NVMe seek-penalty spoof) and `USER32.dll!GetClientRect` / `GetMonitorInfoA` (Xwayland
+/// `5760x1620 -> 3840x1080` fractional-scale guard).
 unsafe fn install_ssd_seek_penalty_iat_hook(module_base: *mut u8, image_size: usize) {
     if module_base.is_null() || image_size < 0x1000 {
         return;
@@ -643,7 +759,9 @@ unsafe fn install_ssd_seek_penalty_iat_hook(module_base: *mut u8, image_size: us
             continue;
         }
         let dll_name = std::ffi::CStr::from_ptr(module_base.add(name_rva).cast()).to_string_lossy();
-        if !dll_name.eq_ignore_ascii_case("kernel32.dll") {
+        let is_kernel32 = dll_name.eq_ignore_ascii_case("kernel32.dll");
+        let is_user32 = dll_name.eq_ignore_ascii_case("user32.dll");
+        if !is_kernel32 && !is_user32 {
             continue;
         }
         let mut oft = if orig_first_thunk != 0 {
@@ -663,20 +781,39 @@ unsafe fn install_ssd_seek_penalty_iat_hook(module_base: *mut u8, image_size: us
                 if ibn_rva + 2 < image_size {
                     let fn_name = std::ffi::CStr::from_ptr(module_base.add(ibn_rva + 2).cast())
                         .to_string_lossy();
-                    if fn_name == "DeviceIoControl" {
+                    let patch_target: Option<(&AtomicUsize, usize, &str)> =
+                        if is_kernel32 && fn_name == "DeviceIoControl" {
+                            Some((
+                                &ORIG_DEVICE_IO_CONTROL,
+                                detour_device_io_control as *const () as usize,
+                                "DeviceIoControl SSD seek-penalty",
+                            ))
+                        } else if is_user32 && fn_name == "GetClientRect" {
+                            Some((
+                                &ORIG_GET_CLIENT_RECT,
+                                detour_get_client_rect as *const () as usize,
+                                "GetClientRect 32:9 scale-clamp",
+                            ))
+                        } else if is_user32 && fn_name == "GetMonitorInfoA" {
+                            Some((
+                                &ORIG_GET_MONITOR_INFO_A,
+                                detour_get_monitor_info_a as *const () as usize,
+                                "GetMonitorInfoA 32:9 scale-clamp",
+                            ))
+                        } else {
+                            None
+                        };
+                    if let Some((orig_slot, hook_addr, label)) = patch_target {
                         let slot = module_base.add(ft).cast::<usize>();
                         let mut old_prot = 0u32;
                         if VirtualProtect(slot.cast(), 8, PAGE_READWRITE, &mut old_prot) != 0 {
                             let orig = ptr::read(slot);
-                            ORIG_DEVICE_IO_CONTROL.store(orig, Ordering::Release);
-                            ptr::write(slot, detour_device_io_control as *const () as usize);
+                            orig_slot.store(orig, Ordering::Release);
+                            ptr::write(slot, hook_addr);
                             let mut tmp = 0u32;
                             let _ = VirtualProtect(slot.cast(), 8, old_prot, &mut tmp);
-                            log_line(
-                                "flat3d-aw2-proxy: installed DeviceIoControl SSD seek-penalty IAT hook",
-                            );
+                            log_line(&format!("flat3d-aw2-proxy: installed {label} IAT hook"));
                         }
-                        return;
                     }
                 }
             }
@@ -854,6 +991,33 @@ unsafe fn log_present_probe(holder: *mut c_void) {
     ));
 }
 
+fn current_live_control() -> LiveControl {
+    LIVE_CONTROL
+        .get()
+        .and_then(|lock| lock.lock().ok())
+        .map_or_else(LiveControl::default, |p| p.current())
+}
+
+fn poll_live_control() {
+    let Some(lock) = LIVE_CONTROL.get() else {
+        return;
+    };
+    let Ok(mut poller) = lock.lock() else {
+        return;
+    };
+    if let Some(updated) = poller.poll_if_due() {
+        log_line(&format!(
+            "flat3d-aw2-proxy: M41 live control updated depth={} stereo_3d={} sbs={} seq={}",
+            updated.depth, updated.stereo_3d, updated.sbs, updated.seq
+        ));
+        if !updated.sbs && !LOGGED_M40_SBS_OFF.swap(true, Ordering::AcqRel) {
+            log_line(
+                "flat3d-aw2-proxy: M40 sbs=0 requested live on Full-SBS swapchain; rendering single-pass 16:9 centre-view mirror until game restart shrinks swapchain",
+            );
+        }
+    }
+}
+
 unsafe extern "C" fn detour_render_world(
     this: *mut c_void,
     frame_params: *mut c_void,
@@ -863,24 +1027,22 @@ unsafe extern "C" fn detour_render_world(
     let orig_addr = ORIG_RENDER_WORLD.load(Ordering::Acquire);
     let orig: RenderWorldFn = std::mem::transmute(orig_addr);
 
-    let stereo_params = STEREO_STATE
+    let live = current_live_control();
+    let stereo_state = STEREO_STATE
         .get()
         .and_then(|lock| lock.lock().ok())
-        .and_then(|sm| {
-            if sm.config().enabled && sm.mode() == ShiftMode::TwoView {
-                Some((
-                    sm.config().ipd_meters(),
-                    sm.config().convergence_m,
-                    sm.config().scaled_eye_render_size(1920, 1080),
-                ))
-            } else {
-                None
-            }
+        .map(|sm| {
+            let cfg = sm.config().clone();
+            let mode = sm.mode();
+            (cfg, mode)
         });
 
-    let Some((ipd_m, conv_m, _)) = stereo_params else {
+    let Some((cfg, mode)) = stereo_state else {
         return orig(this, frame_params, dir_light, frame_capture);
     };
+    if !cfg.enabled {
+        return orig(this, frame_params, dir_light, frame_capture);
+    }
 
     let base = MODULE_BASE.load(Ordering::Acquire) as *mut u8;
     let mut sbs_active = false;
@@ -891,14 +1053,14 @@ unsafe extern "C" fn detour_render_world(
             sbs_active = true;
             let eye_w = sc_w / 2;
             let eye_h = sc_h;
-            let (target_ren_w, target_ren_h) = STEREO_STATE
-                .get()
-                .and_then(|lock| lock.lock().ok())
-                .map_or((eye_w, eye_h), |sm| {
-                    sm.config().scaled_eye_render_size(eye_w, eye_h)
-                });
-            // Render each eye at half swapchain width (1920x1080) and position `endOfFrame` on the
-            // right half [1920..3840) so Left can be blitted cleanly into [0..1920) at Present.
+            // Cap internal render dimensions against logical 1920x1080 per eye so KDE Xwayland
+            // fractional-scale inflation (5760x1620 -> 2880x1620 per eye) does not inflate the
+            // internal 3D render from 1280x720 to 1920x1080 (2.25x pixel load).
+            let logical_w = eye_w.min(cfg.eye_width());
+            let logical_h = eye_h.min(cfg.sbs_height);
+            let (target_ren_w, target_ren_h) = cfg.scaled_eye_render_size(logical_w, logical_h);
+            // Render each eye at half swapchain width and position `endOfFrame` on the right half
+            // `[eye_w..sc_w)` so Left can be blitted cleanly into `[0..eye_w)` at Present.
             *(base.add(0x3ae46b8).cast::<u32>()) = eye_w;
             *(base.add(0x3ae46bc).cast::<u32>()) = eye_h;
             *(base.add(0x3ae4688).cast::<u32>()) = eye_w;
@@ -912,11 +1074,23 @@ unsafe extern "C" fn detour_render_world(
             }
         }
     }
-    // Only run the two-view stereo pass when the swapchain is in Full-SBS 3D mode (`>= 3840x1080`)
-    // so launching on a flat `1920x1080` monitor stays flat at full single-view frame rate.
+    // Only run Full-SBS stereo/centre-view mirror when the swapchain is in Full-SBS 3D mode
+    // (`>= 3840x1080`) so launching on a flat `1920x1080` monitor stays flat at full frame rate.
     if !sbs_active {
         return orig(this, frame_params, dir_light, frame_capture);
     }
+
+    // Effective IPD integrates `flat3d-aw2.ini` base IPD, live `FLAT3D_LIVE_CONTROL` depth/toggles,
+    // and `VK_F8`/`VK_F9` mode switches. On a Full-SBS swapchain, `effective_ipd_m == 0.0` (e.g.
+    // `depth == 0`, `stereo-3d == 0`, `sbs == 0`, or `ShiftMode::Flat`) runs the single-pass 16:9
+    // centre-view mirror (~2x FPS, 0 px disparity in both eyes) instead of a split 32:9 image.
+    let eff_ipd_mm = if mode == ShiftMode::TwoView {
+        live.effective_ipd_mm(cfg.ipd_mm)
+    } else {
+        0.0
+    };
+    let ipd_m = eff_ipd_mm * 0.001;
+    let conv_m = cfg.convergence_m;
 
     let frame_params_backup = if !frame_params.is_null() {
         let fp_slice =
@@ -926,21 +1100,48 @@ unsafe extern "C" fn detour_render_world(
         None
     };
 
+    // Single-pass 16:9 centre-view mirror on Full-SBS swapchain (`M41` flat / `depth == 0` /
+    // `stereo-3d == 0` / `ShiftMode::Flat`). Leaves `LEFT_EYE_CAPTURED = false` so
+    // `detour_render_hud` draws `16:9` HUD once and mirrors the combined world+HUD into both eyes.
+    if mode == ShiftMode::Flat || (mode == ShiftMode::TwoView && ipd_m <= 1e-6) {
+        if let Some(ref snap) = frame_params_backup {
+            let fp_slice = std::slice::from_raw_parts_mut(
+                frame_params.cast::<u8>(),
+                MIN_FRAME_PARAMS_SPAN_BYTES,
+            );
+            let _ = snap.write_eye_shifted_into(fp_slice, Eye::Left, 0.0, conv_m, sbs_active);
+        }
+        LEFT_EYE_CAPTURED.store(false, Ordering::Release);
+        let ret = orig(this, frame_params, dir_light, frame_capture);
+        if let Some(ref snap) = frame_params_backup {
+            let fp_slice = std::slice::from_raw_parts_mut(
+                frame_params.cast::<u8>(),
+                MIN_FRAME_PARAMS_SPAN_BYTES,
+            );
+            let _ = snap.write_into(fp_slice);
+        }
+        if !LOGGED_FLAT_MIRROR.swap(true, Ordering::AcqRel) {
+            log_line(
+                "flat3d-aw2-proxy: M41 single-pass 16:9 centre-view mirror active on Full-SBS swapchain",
+            );
+        }
+        return ret;
+    }
+
+    if mode != ShiftMode::TwoView {
+        return orig(this, frame_params, dir_light, frame_capture);
+    }
+
     // W4 (#300, ruling 78): render both real views (Eye::Left then Eye::Right) in the same frame.
-    // Shift `frame_params` directly before each `orig(renderWorld)` call so the local jittered
-    // view builder, GPU shader constants (`0x21bff70`), upscaler constants (`0x2028b70`),
-    // and `renderWorldInternal` all receive the true Left/Right stereo eye camera.
-    //
-    // Signal Northlight's camera-cut / temporal-reset flag (`0x38a4962`) before each eye so
-    // shared single-context temporal passes (FSR3, volumetric fog, SDF GI, SSR) never blend
-    // `Eye::Left`'s history buffer onto `Eye::Right` (which smears background foliage into a flat
-    // `dx = 0` wall with horizontal streaks).
-    let reset_flag_ptr = if !base.is_null() {
-        Some(base.add(0x38a4962))
+    // Signal Northlight's FSR3/TAA-only temporal reset byte (`0x3b6f3cb`, decoded from `0x22672fd`,
+    // 8 xrefs) before each eye so FSR3 history never bleeds across eyes while volumetric fog, GI,
+    // and SSR temporal buffers remain smooth (zero "television static").
+    let fsr3_rva = FSR3_RESET_FLAG_RVA.load(Ordering::Acquire);
+    let reset_flag_ptr = if !base.is_null() && fsr3_rva != 0 {
+        Some(base.add(fsr3_rva))
     } else {
         None
     };
-    let saved_reset_flag = reset_flag_ptr.map(|p| *p);
     if let Some(p) = reset_flag_ptr {
         *p = 1;
     }
@@ -956,7 +1157,9 @@ unsafe extern "C" fn detour_render_world(
             sm.set_two_view_eye(Some(Eye::Left));
         }
     }
+    IN_TWO_VIEW_PASS1.store(true, Ordering::Release);
     let _left_ret = orig(this, frame_params, dir_light, frame_capture);
+    IN_TWO_VIEW_PASS1.store(false, Ordering::Release);
 
     if !LOGGED_STAGE2_PROBE.swap(true, Ordering::AcqRel) {
         log_stage2_probe(this, frame_params);
@@ -987,6 +1190,9 @@ unsafe extern "C" fn detour_render_world(
             })
             .unwrap_or(false);
             LEFT_EYE_CAPTURED.store(ok, Ordering::Release);
+            if ok {
+                HAS_VALID_LEFT_TEX.store(true, Ordering::Release);
+            }
         }
     }
 
@@ -1004,10 +1210,6 @@ unsafe extern "C" fn detour_render_world(
         }
     }
     let right_ret = orig(this, frame_params, dir_light, frame_capture);
-
-    if let (Some(p), Some(orig_flag)) = (reset_flag_ptr, saved_reset_flag) {
-        *p = orig_flag;
-    }
 
     if let Some(ref snap) = frame_params_backup {
         let fp_slice =
@@ -1056,6 +1258,56 @@ unsafe extern "C" fn detour_render_world(
     right_ret
 }
 
+/// Preserves Northlight's render-submission Queue A (`[this+0x48]`, `u32` count `[this+0x50]`)
+/// and Queue B (`[this+0x38]`, `u32` count `[this+0x40]`) across Pass 1 -> Pass 2 in two-view
+/// stereo (`0x23480f0`, callee #4 of `p25` `0x2234670`).
+///
+/// Normally `0x23480f0` zeroes `[this+0x50]` and `[this+0x40]` after draining both queues on
+/// Pass 1, leaving Pass 2 with empty queues (causing Cauldron Lake ground water puddles and queued
+/// surface decals to disappear from Pass 2). On Pass 1 we also snapshot and restore each Queue-A
+/// element's append cursor (`u32 [obj+0x938]`) so Pass 2 replays the identical slots cleanly
+/// without double-appending, then drains both queues to `0` at the end of Pass 2.
+unsafe extern "C" fn detour_submission_queue_drain(this: *mut c_void, arg1: *mut c_void) {
+    let orig_addr = ORIG_SUBMISSION_QUEUE_DRAIN.load(Ordering::Acquire);
+    let orig: SubmissionQueueDrainFn = std::mem::transmute(orig_addr);
+
+    if !IN_TWO_VIEW_PASS1.load(Ordering::Acquire) || this.is_null() {
+        orig(this, arg1);
+        return;
+    }
+
+    let base = this.cast::<u8>();
+    let qa_ptr = *(base.add(0x48).cast::<*const *mut u8>());
+    let qa_count = *(base.add(0x50).cast::<u32>());
+    let qb_count = *(base.add(0x40).cast::<u32>());
+
+    let mut saved_qa_cursors: Vec<(*mut u8, u32)> = Vec::new();
+    if !qa_ptr.is_null() && qa_count > 0 && qa_count <= 4096 {
+        saved_qa_cursors.reserve(qa_count as usize);
+        for i in 0..(qa_count as usize) {
+            let obj = *qa_ptr.add(i);
+            if !obj.is_null() {
+                let cursor = *(obj.add(0x938).cast::<u32>());
+                saved_qa_cursors.push((obj, cursor));
+            }
+        }
+    }
+
+    orig(this, arg1);
+
+    for (obj, cursor) in saved_qa_cursors {
+        *(obj.add(0x938).cast::<u32>()) = cursor;
+    }
+    *(base.add(0x50).cast::<u32>()) = qa_count;
+    *(base.add(0x40).cast::<u32>()) = qb_count;
+
+    if (qa_count > 0 || qb_count > 0) && !LOGGED_QUEUE_REPLAY.swap(true, Ordering::AcqRel) {
+        log_line(&format!(
+            "flat3d-aw2-proxy: W4 preserved Pass-1 submission queues for Pass 2 (qA={qa_count}, qB={qb_count})"
+        ));
+    }
+}
+
 /// W5 (`#301`) Full-SBS HUD, menu, and Bink video isolation/duplication detour on
 /// `rend::RendererInterface::renderHUD` (`0x223aa00`):
 ///
@@ -1073,13 +1325,15 @@ unsafe extern "C" fn detour_render_hud(this: *mut c_void) {
     let orig_addr = ORIG_RENDER_HUD.load(Ordering::Acquire);
     let orig: RenderHudFn = std::mem::transmute(orig_addr);
 
-    let two_view = STEREO_STATE
+    let hud_sbs_enabled = STEREO_STATE
         .get()
         .and_then(|lock| lock.lock().ok())
-        .is_some_and(|sm| sm.config().enabled && sm.mode() == ShiftMode::TwoView);
+        .is_some_and(|sm| {
+            sm.config().enabled && matches!(sm.mode(), ShiftMode::TwoView | ShiftMode::Flat)
+        });
 
     let base = MODULE_BASE.load(Ordering::Acquire) as *mut u8;
-    if !two_view || base.is_null() || this.is_null() {
+    if !hud_sbs_enabled || base.is_null() || this.is_null() {
         orig(this);
         return;
     }
@@ -1150,6 +1404,9 @@ unsafe extern "C" fn detour_render_hud(this: *mut c_void) {
             })
             .unwrap_or(false);
             LEFT_EYE_CAPTURED.store(ok, Ordering::Release);
+            if ok {
+                HAS_VALID_LEFT_TEX.store(true, Ordering::Release);
+            }
         }
     }
 
@@ -1172,7 +1429,7 @@ unsafe extern "C" fn detour_coherent_create_view(
         .get()
         .and_then(|lock| lock.lock().ok())
         .and_then(|sm| {
-            if sm.config().enabled && sm.mode() == ShiftMode::TwoView {
+            if sm.config().enabled && matches!(sm.mode(), ShiftMode::TwoView | ShiftMode::Flat) {
                 Some((
                     sm.config().eye_width() as i32,
                     sm.config().sbs_height as i32,
@@ -1228,11 +1485,13 @@ unsafe extern "C" fn detour_coherent_resize_view(
 ) {
     let orig: CoherentResizeViewFn =
         std::mem::transmute(ORIG_COHERENT_RESIZE_VIEW.load(Ordering::Acquire));
-    let two_view = STEREO_STATE
+    let clamp_sbs = STEREO_STATE
         .get()
         .and_then(|lock| lock.lock().ok())
-        .is_some_and(|sm| sm.config().enabled && sm.mode() == ShiftMode::TwoView);
-    if two_view {
+        .is_some_and(|sm| {
+            sm.config().enabled && matches!(sm.mode(), ShiftMode::TwoView | ShiftMode::Flat)
+        });
+    if clamp_sbs {
         if !this.is_null() {
             let sys_w_ptr = this.cast::<u8>().add(0x30).cast::<i32>();
             let sys_h_ptr = this.cast::<u8>().add(0x34).cast::<i32>();
@@ -1509,6 +1768,7 @@ unsafe extern "C" fn detour_device_present(
     arg3: u64,
 ) -> u64 {
     poll_hotkeys();
+    poll_live_control();
 
     let sc_info = query_swapchain_from_device_util(this);
 
@@ -1526,7 +1786,8 @@ unsafe extern "C" fn detour_device_present(
         log_present_probe(this);
     }
 
-    if LEFT_EYE_CAPTURED.swap(false, Ordering::AcqRel) {
+    let captured_this_frame = LEFT_EYE_CAPTURED.swap(false, Ordering::AcqRel);
+    if captured_this_frame || HAS_VALID_LEFT_TEX.load(Ordering::Acquire) {
         let base = MODULE_BASE.load(Ordering::Acquire) as *const u8;
         if let Some((_, ref desc)) = sc_info {
             if !base.is_null() && !this.is_null() && desc.buffer_desc.width >= 3840 {
@@ -1562,9 +1823,27 @@ unsafe extern "C" fn detour_device_present(
 unsafe extern "C" fn detour_swapchain_create(
     this: *mut c_void,
     arg1: u64,
-    arg2: u64,
-    arg3: u64,
+    mut arg2: u64,
+    mut arg3: u64,
 ) -> u64 {
+    // Clamp KDE Xwayland fractional-scale 32:9 backbuffer inflation (e.g. 5760x1620 -> 3840x1080)
+    // so both Desktop Mode (1.5x eDP-1 scale) and Game Mode create a native 3840x1080 Full-SBS
+    // swapchain (1920x1080 per eye, 1280x720 FSR Quality) while preserving fullscreen display fill.
+    let req_w = arg2 as u32;
+    let req_h = arg3 as u32;
+    if u64::from(req_w) * 9 == u64::from(req_h) * 32 && req_w > 3840 && req_h > 1080 {
+        let (target_w, target_h) = STEREO_STATE
+            .get()
+            .and_then(|lock| lock.lock().ok())
+            .map_or((3840u32, 1080u32), |sm| {
+                (sm.config().sbs_width, sm.config().sbs_height)
+            });
+        log_line(&format!(
+            "flat3d-aw2-proxy: clamped inflated 32:9 swapchain request {req_w}x{req_h} -> {target_w}x{target_h}"
+        ));
+        arg2 = u64::from(target_w);
+        arg3 = u64::from(target_h);
+    }
     let orig: SwapchainCreateFn =
         std::mem::transmute(ORIG_SWAPCHAIN_CREATE.load(Ordering::Acquire));
     let ret = orig(this, arg1, arg2, arg3);

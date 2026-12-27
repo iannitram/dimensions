@@ -8,7 +8,7 @@
 //!    [`verify_exe_and_image`] checks `AlanWake2.exe`'s exact byte length (`61,416,960`) and
 //!    SHA-256 digest (`09135f128c07cfa4598b22dd4754a98b2c1f4ff816bfcb1e336ecfb4462b4163`) before
 //!    checking every hook prologue in the mapped PE image.
-//! 2. **Verified Rows Only**: [`VERIFIED_HOOKS`] contains strictly the 12 `verified` hook rows
+//! 2. **Verified Rows Only**: [`VERIFIED_HOOKS`] contains strictly the 13 `verified` hook rows
 //!    (plus the `verified` `Present` call-site and active command-list acquire/release helper
 //!    signatures) from `docs/hooks/epic-alan-wake-2.md`. Zero rows marked `lead` appear here.
 
@@ -64,7 +64,15 @@ pub const RELEASE_ACTIVE_CMD_LIST_RVA: usize = 0x11c3e70;
 pub const RELEASE_ACTIVE_CMD_LIST_PATTERN: &str =
     "48 8B 09 48 85 C9 74 15 83 41 0C FF 75 0F B8 FF FF FF FF";
 
-/// Strongly typed identifier for each of the 12 `verified` Northlight hook points in
+/// Verified RVA inside `rend::RendererInterface::renderWorld` (`0x2267230`) where Northlight sets
+/// the FSR3/TAA-only temporal reset byte (`mov byte ptr [rip+0x019080c7], 1` -> `0x3b6f3cb`,
+/// 8 xrefs, avoiding volumetric-fog static from the global camera-cut flag).
+pub const FSR3_RESET_SITE_RVA: usize = 0x22672fd;
+
+/// Unique 7-byte instruction signature at [`FSR3_RESET_SITE_RVA`] (matches once in Epic `1.2.11`).
+pub const FSR3_RESET_SITE_PATTERN: &str = "C6 05 C7 80 90 01 01";
+
+/// Strongly typed identifier for each of the 13 `verified` Northlight hook points in
 /// `docs/hooks/epic-alan-wake-2.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HookId {
@@ -78,6 +86,8 @@ pub enum HookId {
     CoherentResizeView,
     /// `rend::RendererInterface::renderWorldInternal(const View&, const View&, DirectionalLight*, const FrameCapture&)`
     RenderWorldInternal,
+    /// Render-submission queue drain (`p25` callee #4; preserves Queue A/B across Pass 1 -> Pass 2)
+    SubmissionQueueDrain,
     /// `rend::View::setWorldToView`
     RendViewSetWorldToView,
     /// `m::View::setWorldToView`
@@ -179,6 +189,22 @@ pub const RENDER_WORLD_INTERNAL: HookSpec = HookSpec {
     prologue_len: 15,
 };
 
+/// Row 1b (`verified`): Render-submission queue drain (`p25` `0x2234670` callee #4).
+/// Drains Queue A (`[this+0x48]`, `u32` count `[this+0x50]`) and Queue B (`[this+0x38]`, `u32`
+/// count `[this+0x40]`), zeroing both counts on return. Preserved across Pass 1 -> Pass 2 so
+/// ground water puddles and queued dynamic decals render identically in both eyes.
+/// Prologue instructions (`15` bytes, position-independent):
+/// `48 8B C4` (`mov rax, rsp`, 3B) + `48 89 58 08` (`mov [rax+0x8], rbx`, 4B) +
+/// `48 89 68 18` (`mov [rax+0x18], rbp`, 4B) + `48 89 70 20` (`mov [rax+0x20], rsi`, 4B).
+pub const SUBMISSION_QUEUE_DRAIN: HookSpec = HookSpec {
+    id: HookId::SubmissionQueueDrain,
+    symbol: "submission_queue_drain",
+    step: "W4",
+    rva: 0x23480f0,
+    pattern: "48 8B C4 48 89 58 08 48 89 68 18 48 89 70 20 48 89 50 10 57 41 54 41 55 41 56 41 57 48 81 EC 20 01 00 00",
+    prologue_len: 15,
+};
+
 /// Row 2 (`verified`): `rend::View::setWorldToView`.
 /// Prologue instructions (`19` bytes, position-independent):
 /// `48 8B C4` (3B) + `48 89 58 08` (4B) + `55` (1B) + `48 8D 68 A1` (4B) +
@@ -267,13 +293,14 @@ pub const SWAPCHAIN_CREATE_FN: HookSpec = HookSpec {
     prologue_len: 15,
 };
 
-/// Complete array of all 12 `verified` hook points in `docs/hooks/epic-alan-wake-2.md`.
-pub const VERIFIED_HOOKS: [HookSpec; 12] = [
+/// Complete array of all 13 `verified` hook points in `docs/hooks/epic-alan-wake-2.md`.
+pub const VERIFIED_HOOKS: [HookSpec; 13] = [
     RENDER_WORLD,
     RENDER_HUD,
     COHERENT_CREATE_VIEW,
     COHERENT_RESIZE_VIEW,
     RENDER_WORLD_INTERNAL,
+    SUBMISSION_QUEUE_DRAIN,
     REND_VIEW_SET_WORLD_TO_VIEW,
     M_VIEW_SET_WORLD_TO_VIEW,
     REND_VIEW_SET_VIEW_TO_WORLD,
@@ -552,7 +579,7 @@ impl MaskedPattern {
 }
 
 /// Verified runtime RVA table returned only after `AlanWake2.exe` passes size, SHA-256, and all
-/// 12 prologue plus helper signature checks.
+/// 13 prologue plus helper signature checks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VerifiedHooks {
     pub render_world: usize,
@@ -560,6 +587,7 @@ pub struct VerifiedHooks {
     pub coherent_create_view: usize,
     pub coherent_resize_view: usize,
     pub render_world_internal: usize,
+    pub submission_queue_drain: usize,
     pub rend_view_set_world_to_view: usize,
     pub m_view_set_world_to_view: usize,
     pub rend_view_set_view_to_world: usize,
@@ -570,6 +598,23 @@ pub struct VerifiedHooks {
     pub swapchain_create_fn: usize,
     pub acquire_active_cmd_list: usize,
     pub release_active_cmd_list: usize,
+    pub fsr3_reset_flag: usize,
+}
+
+/// Decodes an x64 RIP-relative target RVA from a signed 32-bit displacement inside `mapped_image`.
+#[must_use]
+pub fn decode_rip_rel32(
+    mapped_image: &[u8],
+    instr_rva: usize,
+    instr_len: usize,
+    disp_offset: usize,
+) -> Option<usize> {
+    let disp_pos = instr_rva.checked_add(disp_offset)?;
+    let disp_end = disp_pos.checked_add(4)?;
+    let bytes: [u8; 4] = mapped_image.get(disp_pos..disp_end)?.try_into().ok()?;
+    let disp = i32::from_le_bytes(bytes) as isize;
+    let next_rip = instr_rva.checked_add(instr_len)? as isize;
+    usize::try_from(next_rip.checked_add(disp)?).ok()
 }
 
 /// Reason why Ruling-52 build or signature verification refused to install detours.
@@ -670,6 +715,11 @@ pub fn verify_mapped_signatures(mapped_image: &[u8]) -> Result<VerifiedHooks, Ve
             RELEASE_ACTIVE_CMD_LIST_RVA,
             RELEASE_ACTIVE_CMD_LIST_PATTERN,
         ),
+        (
+            "fsr3_reset_site",
+            FSR3_RESET_SITE_RVA,
+            FSR3_RESET_SITE_PATTERN,
+        ),
     ] {
         let pat = MaskedPattern::parse(pattern_str).map_err(VerifyError::InvalidPattern)?;
         if !pat.matches_at(mapped_image, rva) {
@@ -680,12 +730,20 @@ pub fn verify_mapped_signatures(mapped_image: &[u8]) -> Result<VerifiedHooks, Ve
             });
         }
     }
+    let fsr3_reset_flag = decode_rip_rel32(mapped_image, FSR3_RESET_SITE_RVA, 7, 2).ok_or(
+        VerifyError::SignatureMismatch {
+            symbol: "fsr3_reset_site",
+            rva: FSR3_RESET_SITE_RVA,
+            image_len: mapped_image.len(),
+        },
+    )?;
     Ok(VerifiedHooks {
         render_world: RENDER_WORLD.rva,
         render_hud: RENDER_HUD.rva,
         coherent_create_view: COHERENT_CREATE_VIEW.rva,
         coherent_resize_view: COHERENT_RESIZE_VIEW.rva,
         render_world_internal: RENDER_WORLD_INTERNAL.rva,
+        submission_queue_drain: SUBMISSION_QUEUE_DRAIN.rva,
         rend_view_set_world_to_view: REND_VIEW_SET_WORLD_TO_VIEW.rva,
         m_view_set_world_to_view: M_VIEW_SET_WORLD_TO_VIEW.rva,
         rend_view_set_view_to_world: REND_VIEW_SET_VIEW_TO_WORLD.rva,
@@ -696,6 +754,7 @@ pub fn verify_mapped_signatures(mapped_image: &[u8]) -> Result<VerifiedHooks, Ve
         swapchain_create_fn: SWAPCHAIN_CREATE_FN.rva,
         acquire_active_cmd_list: ACQUIRE_ACTIVE_CMD_LIST_RVA,
         release_active_cmd_list: RELEASE_ACTIVE_CMD_LIST_RVA,
+        fsr3_reset_flag,
     })
 }
 
@@ -742,7 +801,7 @@ mod tests {
 
     #[test]
     fn all_verified_hooks_parse_and_have_safe_x64_trampoline_prologues() {
-        assert_eq!(VERIFIED_HOOKS.len(), 12);
+        assert_eq!(VERIFIED_HOOKS.len(), 13);
         for spec in &VERIFIED_HOOKS {
             let pat = MaskedPattern::parse(spec.pattern).expect(spec.symbol);
             assert!(
@@ -807,6 +866,7 @@ mod tests {
             (DEVICE_PRESENT_CALLSITE_RVA, DEVICE_PRESENT_CALLSITE_PATTERN),
             (ACQUIRE_ACTIVE_CMD_LIST_RVA, ACQUIRE_ACTIVE_CMD_LIST_PATTERN),
             (RELEASE_ACTIVE_CMD_LIST_RVA, RELEASE_ACTIVE_CMD_LIST_PATTERN),
+            (FSR3_RESET_SITE_RVA, FSR3_RESET_SITE_PATTERN),
         ] {
             let bytes = assemble_literal(pat);
             image[rva..rva + bytes.len()].copy_from_slice(&bytes);
@@ -817,7 +877,9 @@ mod tests {
         assert_eq!(verified.acquire_active_cmd_list, 0x11c3d80);
         assert_eq!(verified.release_active_cmd_list, 0x11c3e70);
         assert_eq!(verified.render_world_internal, 0x225ab60);
+        assert_eq!(verified.submission_queue_drain, 0x23480f0);
         assert_eq!(verified.device_present_fn, 0x204b4e0);
+        assert_eq!(verified.fsr3_reset_flag, 0x3b6f3cb);
 
         // Perturbing a single prologue byte causes clean refusal.
         image[SET_VIEW_TO_CLIP.rva + 2] ^= 0xFF;

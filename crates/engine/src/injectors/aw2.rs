@@ -33,7 +33,7 @@
 //!   invokes [`crate::undo::rollback`] to reverse recorded entries in reverse order.
 
 use crate::injectors::{ApplyContext, RouteEnv, RouteHandler};
-use crate::recipes::RouteSettings;
+use crate::recipes::{RouteSettings, StoreKey};
 use crate::undo::{self, Journal};
 use serde_json::Value;
 use std::fs;
@@ -71,19 +71,32 @@ impl RouteHandler for Aw2Route {
         Vec::new()
     }
 
-    /// Reports the roadmap-tagged diagnostic when invoked through the Steam-folder `ensure_applied`
-    /// path before Epic store game-folder discovery (`#450`) is wired.
-    fn apply(&self, _ctx: &ApplyContext<'_>) -> Result<(Journal, RouteEnv), String> {
-        Err(
-            "not-built: AW2 route needs the Epic store seam through ensure_applied: #450 (WP-31)"
-                .into(),
-        )
+    /// Stages Alan Wake 2's Northlight `version.dll` proxy and stereo-safe `renderer.ini`
+    /// overrides under the game's unified [`Journal`] (`#302`, `#450`).
+    fn apply(&self, ctx: &ApplyContext<'_>) -> Result<(Journal, RouteEnv), String> {
+        let proxy_src = proxy_source(&ctx.paths.data);
+        let prefix = epic_prefix_for_artifact(&ctx.paths.home, EPIC_ARTIFACT_ID);
+        let journal = apply_keyed(
+            ctx.game.key.clone(),
+            &ctx.game.install_dir,
+            &prefix,
+            &proxy_src,
+        )?;
+        Ok((journal, self.supports_epic_env()?))
     }
 
-    /// Returns an empty [`RouteEnv`] for Epic `user_settings.py` blocks (wrapped with baseline 3D
-    /// Proton flags by [`crate::epic_user_settings::three_d_env`]).
+    /// Returns the Epic `user_settings.py` environment delta required for Alan Wake 2 under
+    /// Proton (`WINEDLLOVERRIDES=version=n,b` so the staged `version.dll` loads, and
+    /// `DISABLE_LSFGVK=1` so `liblsfg-vk-layer.so` never spin-hangs `AlanWake2.exe`).
     fn supports_epic_env(&self) -> Result<RouteEnv, String> {
-        Ok(RouteEnv::default())
+        Ok(RouteEnv {
+            env: vec![
+                ("WINEDLLOVERRIDES".into(), "version=n,b".into()),
+                ("DISABLE_LSFGVK".into(), "1".into()),
+            ],
+            unset: Vec::new(),
+            args: Vec::new(),
+        })
     }
 }
 
@@ -99,8 +112,33 @@ const MARKER: &str = ".flat3d-aw2";
 /// recovery backups alongside the originals.
 const BACKUP_SUFFIX: &str = ".flat3d-backup";
 
+/// Returns the installed location of the cross-compiled Alan Wake 2 Northlight `version.dll`
+/// proxy (`<data_dir>/bin/aw2/version.dll`).
+pub fn proxy_source(data_dir: &Path) -> PathBuf {
+    data_dir.join("bin").join("aw2").join("version.dll")
+}
+
+/// Returns the Proton prefix (`pfx/`) used by Epic's native SteamOS launcher (`com.epicgames.eglv2`)
+/// for `artifact_id`.
+pub fn epic_prefix_for_artifact(home: &Path, artifact_id: &str) -> PathBuf {
+    home.join(".local/share/com.epicgames.eglv2/compat/compatdata")
+        .join(artifact_id)
+        .join("pfx")
+}
+
 /// Stage Alan Wake 2's stereo `renderer.ini` settings in `prefix` and install `proxy_source` as
-/// `<game_dir>/version.dll`, returning a [`Journal`] capturing every created or replaced file.
+/// `<game_dir>/version.dll`, returning a [`Journal`] keyed by `StoreKey::Steam(appid)`.
+pub fn apply(
+    appid: u32,
+    game_dir: &Path,
+    prefix: &Path,
+    proxy_source: &Path,
+) -> Result<Journal, String> {
+    apply_keyed(StoreKey::Steam(appid), game_dir, prefix, proxy_source)
+}
+
+/// Stage Alan Wake 2's stereo `renderer.ini` settings in `prefix` and install `proxy_source` as
+/// `<game_dir>/version.dll`, returning a [`Journal`] keyed by `key` (`#302`, `#450`).
 ///
 /// If `<game_dir>/.flat3d-aw2` is already present, returns an empty [`Journal`] immediately
 /// without modifying files so the initial apply's journal stays intact.
@@ -111,15 +149,15 @@ const BACKUP_SUFFIX: &str = ".flat3d-backup";
 /// - `"refused: ..."` when `.flat3d-backup` files exist without the `.flat3d-aw2` marker,
 /// - `"bad-recipe: ..."` when `renderer.ini` is not valid JSON or its root value is not a JSON object,
 /// - `"io: ..."` when reading, backing up, or writing files fails (after running [`undo::rollback`]).
-pub fn apply(
-    appid: u32,
+pub fn apply_keyed(
+    key: StoreKey,
     game_dir: &Path,
     prefix: &Path,
     proxy_source: &Path,
 ) -> Result<Journal, String> {
     let marker = game_dir.join(MARKER);
     if marker.exists() {
-        return Ok(Journal::steam(appid));
+        return Ok(Journal::new(key));
     }
     if !proxy_source.is_file() {
         return Err(format!(
@@ -154,13 +192,15 @@ pub fn apply(
     object.insert("m_eVSync".into(), Value::from(0));
     object.insert("m_eMotionBlur".into(), Value::from(0));
     object.insert("m_bFilmGrain".into(), Value::from(false));
+    object.insert("m_bVignette".into(), Value::from(false));
+    object.insert("m_bDepthOfField".into(), Value::from(false));
     object.insert("m_bLensDistortion".into(), Value::from(false));
     object.insert("m_eFSRFGMode".into(), Value::from(0));
     object.insert("m_eDLSSFGMode".into(), Value::from(0));
     let updated = serde_json::to_vec_pretty(&settings)
         .map_err(|e| format!("bad-recipe: cannot encode renderer settings: {e}"))?;
 
-    let mut journal = Journal::steam(appid);
+    let mut journal = Journal::new(key);
     let result = (|| {
         journal
             .write_file(&renderer, &updated, &backup_path(&renderer))
