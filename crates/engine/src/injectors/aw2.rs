@@ -14,7 +14,13 @@
 //!    - `"m_eMotionBlur": 0`, `"m_bFilmGrain": false`, `"m_bLensDistortion": false` (eliminates
 //!      2D screen-space shaders that diverge between left and right views),
 //!    - `"m_eFSRFGMode": 0`, `"m_eDLSSFGMode": 0` (disables optical-flow frame interpolation that
-//!      is incompatible with stereo frame alternation / SBS composition).
+//!      is incompatible with stereo frame alternation / SBS composition),
+//!    - `"m_iRenderResolutionX": 1920`, `"m_iRenderResolutionY": 1080`, `"m_eTargetFrameRate": 0`
+//!      (matches single-eye `1920x1080` render target geometry and disables dynamic-res throttling),
+//!    - `"m_eHighQualityPost": 0`, `"m_eShadowFilteringQuality": 0`, `"m_eEffectQuality": 0`,
+//!      `"m_eScatteredEntityQuantity": 0`, `"m_eLodDetail": 0`, `"m_eLODDetail": 0` (trims
+//!      resolution-independent fixed-cost GPU passes so dual-view stereo holds `40+` real fps on
+//!      RDNA 3.5 iGPUs while preserving ground water puddles and high texture detail).
 //! 2. **Proxy `version.dll` Staging**: Copies the built stereo proxy `version.dll` into the game's
 //!    install folder (`<game_dir>/version.dll`) so Windows DLL search order loads it automatically
 //!    into the game process under Proton.
@@ -86,13 +92,15 @@ impl RouteHandler for Aw2Route {
     }
 
     /// Returns the Epic `user_settings.py` environment delta required for Alan Wake 2 under
-    /// Proton (`WINEDLLOVERRIDES=version=n,b` so the staged `version.dll` loads, and
-    /// `DISABLE_LSFGVK=1` so `liblsfg-vk-layer.so` never spin-hangs `AlanWake2.exe`).
+    /// Proton (`WINEDLLOVERRIDES=version=n,b` so the staged `version.dll` loads,
+    /// `DISABLE_LSFGVK=1` so `liblsfg-vk-layer.so` never spin-hangs `AlanWake2.exe`, and
+    /// `FSR4_UPGRADE=0` to avoid running INT8 FSR4 twice per frame on dual-view stereo).
     fn supports_epic_env(&self) -> Result<RouteEnv, String> {
         Ok(RouteEnv {
             env: vec![
                 ("WINEDLLOVERRIDES".into(), "version=n,b".into()),
                 ("DISABLE_LSFGVK".into(), "1".into()),
+                ("FSR4_UPGRADE".into(), "0".into()),
             ],
             unset: Vec::new(),
             args: Vec::new(),
@@ -197,6 +205,15 @@ pub fn apply_keyed(
     object.insert("m_bLensDistortion".into(), Value::from(false));
     object.insert("m_eFSRFGMode".into(), Value::from(0));
     object.insert("m_eDLSSFGMode".into(), Value::from(0));
+    object.insert("m_iRenderResolutionX".into(), Value::from(1920));
+    object.insert("m_iRenderResolutionY".into(), Value::from(1080));
+    object.insert("m_eTargetFrameRate".into(), Value::from(0));
+    object.insert("m_eHighQualityPost".into(), Value::from(0));
+    object.insert("m_eShadowFilteringQuality".into(), Value::from(0));
+    object.insert("m_eEffectQuality".into(), Value::from(0));
+    object.insert("m_eScatteredEntityQuantity".into(), Value::from(0));
+    object.insert("m_eLodDetail".into(), Value::from(0));
+    object.insert("m_eLODDetail".into(), Value::from(0));
     let updated = serde_json::to_vec_pretty(&settings)
         .map_err(|e| format!("bad-recipe: cannot encode renderer settings: {e}"))?;
 
@@ -301,7 +318,7 @@ pub fn check_epic_runtime_health(home: &Path, artifact_id: &str) -> Vec<EpicRunt
         }
     }
 
-    if master_text.contains("FSR4_UPGRADE") {
+    if user_enables_fsr4(&master_text) {
         let fsr4_dll = home
             .join(".local/share/com.epicgames.eglv2/compat/compatdata")
             .join(artifact_id)
@@ -312,6 +329,28 @@ pub fn check_epic_runtime_health(home: &Path, artifact_id: &str) -> Vec<EpicRunt
     }
 
     issues
+}
+
+/// Returns `true` when `user_settings.py` enables `FSR4_UPGRADE` outside of any `flat-to-3d`
+/// marker block (so a `flat-to-3d` override setting `FSR4_UPGRADE = '0'` does not falsely trigger
+/// [`EpicRuntimeIssue::MissingFsr4Dll`]).
+fn user_enables_fsr4(text: &str) -> bool {
+    let mut in_flat3d_block = false;
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.starts_with("# >>> flat-to-3d ") {
+            in_flat3d_block = true;
+            continue;
+        }
+        if line.starts_with("# <<< flat-to-3d ") {
+            in_flat3d_block = false;
+            continue;
+        }
+        if !in_flat3d_block && !line.starts_with('#') && line.contains("FSR4_UPGRADE") {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -409,6 +448,28 @@ mod tests {
             check_epic_runtime_health(&home, EPIC_ARTIFACT_ID),
             vec![EpicRuntimeIssue::MissingFsr4Dll { expected: dll }]
         );
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn flat3d_fsr4_disable_block_does_not_trigger_missing_fsr4_dll() {
+        let home = temp_home("flat3d-fsr4-off");
+        seed_healthy_home(&home);
+        let master = home.join(".config/epic-proton/user_settings.py");
+        fs::write(
+            &master,
+            "user_settings = {'DISABLE_LSFGVK': '1'}\n\
+             # >>> flat-to-3d epic:AlanWake2 >>>\n\
+             user_settings['FSR4_UPGRADE'] = '0'\n\
+             # <<< flat-to-3d epic:AlanWake2 <<<\n",
+        )
+        .unwrap();
+        let dll = home
+            .join(".local/share/com.epicgames.eglv2/compat/compatdata")
+            .join(EPIC_ARTIFACT_ID)
+            .join("pfx/drive_c/windows/system32/amdxcffx64.dll");
+        fs::remove_file(&dll).unwrap();
+        assert!(check_epic_runtime_health(&home, EPIC_ARTIFACT_ID).is_empty());
         let _ = fs::remove_dir_all(&home);
     }
 }

@@ -256,6 +256,7 @@ fn epic_store_discovers_installations_jsonl_and_syncs_runtime_user_settings() {
     let rt_after = fs::read_to_string(rt_dir.join("user_settings.py")).unwrap();
     assert!(rt_after.contains("# >>> flat-to-3d epic:AlanWake2 >>>"));
     assert!(rt_after.contains("WINEDLLOVERRIDES"));
+    assert!(rt_after.contains("user_settings['FSR4_UPGRADE'] = '0'"));
     assert!(rt_after.contains("FLAT3D_LIVE_CONTROL"));
 
     EPIC_STORE.remove_wrapper(&paths, &epic_key).unwrap();

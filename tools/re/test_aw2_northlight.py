@@ -124,7 +124,7 @@ def _parse_wr_hook_doc() -> dict:
 class Aw2NorthlightTests(unittest.TestCase):
     def test_patterns_rs_matches_all_verified_wr_hooks_and_zero_leads(self):
         doc = _parse_wr_hook_doc()
-        self.assertEqual(len(doc["verified_hooks"]), 16)
+        self.assertEqual(len(doc["verified_hooks"]), 17)
         self.assertEqual(len(doc["verified_double_offsets"]), 6)
         self.assertEqual(len(doc["lead_double_offsets"]), 2)
         self.assertEqual(len(doc["verified_float_offsets"]), 14)
@@ -172,7 +172,7 @@ class Aw2NorthlightTests(unittest.TestCase):
         self.assertEqual(
             code_hooks,
             doc["verified_hooks"],
-            "patterns.rs HookSpec + helper signature table must match all 16 verified hook rows 1-to-1",
+            "patterns.rs HookSpec + helper signature table must match all 17 verified hook rows 1-to-1",
         )
 
         # Verify Present callsite constant (`0x204b704`) also matches WR #289.

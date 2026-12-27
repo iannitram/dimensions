@@ -37,7 +37,8 @@ use crate::patterns::{
     self, HookSpec, ACQUIRE_ACTIVE_CMD_LIST_RVA, COHERENT_CREATE_VIEW, COHERENT_RESIZE_VIEW,
     DEVICE_PRESENT_FN, RELEASE_ACTIVE_CMD_LIST_RVA, RENDER_HUD, RENDER_WORLD,
     RENDER_WORLD_INTERNAL, REND_VIEW_SET_VIEW_TO_WORLD, REND_VIEW_SET_WORLD_TO_VIEW,
-    SET_VIEW_TO_CLIP, SUBMISSION_QUEUE_DRAIN, SWAPCHAIN_CREATE_FN, X64_ABS_JMP_LEN,
+    RG_QUEUE_C_DRAIN, SET_VIEW_TO_CLIP, SUBMISSION_QUEUE_DRAIN, SWAPCHAIN_CREATE_FN,
+    X64_ABS_JMP_LEN,
 };
 use crate::sbs_d3d12;
 use crate::view_stereo::{
@@ -117,8 +118,10 @@ static ORIG_COHERENT_CREATE_VIEW: AtomicUsize = AtomicUsize::new(0);
 static ORIG_COHERENT_RESIZE_VIEW: AtomicUsize = AtomicUsize::new(0);
 static ORIG_RENDER_WORLD_INTERNAL: AtomicUsize = AtomicUsize::new(0);
 static ORIG_SUBMISSION_QUEUE_DRAIN: AtomicUsize = AtomicUsize::new(0);
+static ORIG_RG_QUEUE_C_DRAIN: AtomicUsize = AtomicUsize::new(0);
 static IN_TWO_VIEW_PASS1: AtomicBool = AtomicBool::new(false);
 static LOGGED_QUEUE_REPLAY: AtomicBool = AtomicBool::new(false);
+static LOGGED_QC_REPLAY: AtomicBool = AtomicBool::new(false);
 static LOGGED_HUD_DUPLICATION: AtomicBool = AtomicBool::new(false);
 static LOGGED_COHERENT_CLAMP: AtomicBool = AtomicBool::new(false);
 static TWO_VIEW_FRAMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -130,6 +133,8 @@ static ORIG_SWAPCHAIN_CREATE: AtomicUsize = AtomicUsize::new(0);
 static MODULE_BASE: AtomicUsize = AtomicUsize::new(0);
 static FSR3_RESET_FLAG_RVA: AtomicUsize = AtomicUsize::new(0);
 static LEFT_EYE_CAPTURED: AtomicBool = AtomicBool::new(false);
+static HUD_SEEN: AtomicBool = AtomicBool::new(false);
+static LEFT_HUD_BAKED: AtomicBool = AtomicBool::new(false);
 static HAS_VALID_LEFT_TEX: AtomicBool = AtomicBool::new(false);
 static LOGGED_STAGE2_PROBE: AtomicBool = AtomicBool::new(false);
 static LOGGED_PRESENT_PROBE: AtomicBool = AtomicBool::new(false);
@@ -503,6 +508,15 @@ fn install_northlight_hooks() {
             )?;
             ORIG_SUBMISSION_QUEUE_DRAIN.store(t_drain, Ordering::Release);
 
+            let t_qc = install_detour(
+                module_base,
+                &RG_QUEUE_C_DRAIN,
+                detour_rg_queue_c_drain as *const () as usize,
+                slab,
+                &mut slab_offset,
+            )?;
+            ORIG_RG_QUEUE_C_DRAIN.store(t_qc, Ordering::Release);
+
             let t_w2v = install_detour(
                 module_base,
                 &REND_VIEW_SET_WORLD_TO_VIEW,
@@ -560,13 +574,14 @@ fn install_northlight_hooks() {
 
     match result {
         Ok(()) => log_line(&format!(
-            "flat3d-aw2-proxy: verified Epic {} SHA-256 {}; installed Northlight hooks (rw=0x{:x}, hud=0x{:x}, rwi=0x{:x}, drain=0x{:x}, w2v=0x{:x}, v2w=0x{:x}, v2c=0x{:x}, present=0x{:x}, swapchain=0x{:x}) mode={} ipd_mm={:.1} conv_m={:.2} render_scale={:.3}",
+            "flat3d-aw2-proxy: verified Epic {} SHA-256 {}; installed Northlight hooks (rw=0x{:x}, hud=0x{:x}, rwi=0x{:x}, drain=0x{:x}, qcdrain=0x{:x}, w2v=0x{:x}, v2w=0x{:x}, v2c=0x{:x}, present=0x{:x}, swapchain=0x{:x}) mode={} ipd_mm={:.1} conv_m={:.2} render_scale={:.3}",
             patterns::EXPECTED_EPIC_BUILD,
             patterns::EXPECTED_EXE_SHA256,
             verified.render_world,
             verified.render_hud,
             verified.render_world_internal,
             verified.submission_queue_drain,
+            verified.rg_queue_c_drain,
             verified.rend_view_set_world_to_view,
             verified.rend_view_set_view_to_world,
             verified.set_view_to_clip,
@@ -1112,6 +1127,7 @@ unsafe extern "C" fn detour_render_world(
             let _ = snap.write_eye_shifted_into(fp_slice, Eye::Left, 0.0, conv_m, sbs_active);
         }
         LEFT_EYE_CAPTURED.store(false, Ordering::Release);
+        LEFT_HUD_BAKED.store(false, Ordering::Release);
         let ret = orig(this, frame_params, dir_light, frame_capture);
         if let Some(ref snap) = frame_params_backup {
             let fp_slice = std::slice::from_raw_parts_mut(
@@ -1181,6 +1197,28 @@ unsafe extern "C" fn detour_render_world(
     }
 
     if sbs_active && !this.is_null() && !base.is_null() {
+        // App Opt #1: Bake Eye::Left's 1920x1080 HUD directly onto `m_pCreatedColorTarget` before
+        // `capture_left_eye` once `renderHUD` has been observed on this session. This eliminates
+        // 4 full-screen `1920x1080` `CopyResource` passes, 8 D3D12 barriers, and `right_eye_tex`
+        // every frame (`renderHUD` submits idempotent Coherent + 2D UI draw lists cleared later
+        // by `endOfFrame`).
+        let mut left_hud_done = false;
+        if HUD_SEEN.load(Ordering::Acquire) {
+            let hud_orig_addr = ORIG_RENDER_HUD.load(Ordering::Acquire);
+            if hud_orig_addr != 0 {
+                let sc_w_ptr = base.add(0x3ae4680).cast::<u32>();
+                let saved_sc_w = *sc_w_ptr;
+                if saved_sc_w >= 3840 {
+                    *sc_w_ptr = saved_sc_w / 2;
+                    let hud_orig: RenderHudFn = std::mem::transmute(hud_orig_addr);
+                    hud_orig(this);
+                    *sc_w_ptr = saved_sc_w;
+                    left_hud_done = true;
+                }
+            }
+        }
+        LEFT_HUD_BAKED.store(left_hud_done, Ordering::Release);
+
         let created_rt = *(this.cast::<u8>().add(0x448).cast::<*const *const u8>());
         if !created_rt.is_null() {
             let tex = *created_rt;
@@ -1281,29 +1319,70 @@ unsafe extern "C" fn detour_submission_queue_drain(this: *mut c_void, arg1: *mut
     let qa_count = *(base.add(0x50).cast::<u32>());
     let qb_count = *(base.add(0x40).cast::<u32>());
 
-    let mut saved_qa_cursors: Vec<(*mut u8, u32)> = Vec::new();
-    if !qa_ptr.is_null() && qa_count > 0 && qa_count <= 4096 {
-        saved_qa_cursors.reserve(qa_count as usize);
-        for i in 0..(qa_count as usize) {
-            let obj = *qa_ptr.add(i);
-            if !obj.is_null() {
-                let cursor = *(obj.add(0x938).cast::<u32>());
-                saved_qa_cursors.push((obj, cursor));
+    thread_local! {
+        static QA_CURSORS: std::cell::RefCell<Vec<(*mut u8, u32)>> =
+            std::cell::RefCell::new(Vec::with_capacity(64));
+    }
+
+    QA_CURSORS.with(|cell| {
+        let mut saved_qa_cursors = cell.borrow_mut();
+        saved_qa_cursors.clear();
+        if !qa_ptr.is_null() && qa_count > 0 && qa_count <= 4096 {
+            for i in 0..(qa_count as usize) {
+                let obj = *qa_ptr.add(i);
+                if !obj.is_null() {
+                    let cursor = *(obj.add(0x938).cast::<u32>());
+                    saved_qa_cursors.push((obj, cursor));
+                }
             }
         }
-    }
 
-    orig(this, arg1);
+        orig(this, arg1);
 
-    for (obj, cursor) in saved_qa_cursors {
-        *(obj.add(0x938).cast::<u32>()) = cursor;
-    }
+        for &(obj, cursor) in saved_qa_cursors.iter() {
+            *(obj.add(0x938).cast::<u32>()) = cursor;
+        }
+    });
     *(base.add(0x50).cast::<u32>()) = qa_count;
     *(base.add(0x40).cast::<u32>()) = qb_count;
 
     if (qa_count > 0 || qb_count > 0) && !LOGGED_QUEUE_REPLAY.swap(true, Ordering::AcqRel) {
         log_line(&format!(
             "flat3d-aw2-proxy: W4 preserved Pass-1 submission queues for Pass 2 (qA={qa_count}, qB={qb_count})"
+        ));
+    }
+}
+
+/// Preserves Northlight's render-graph Queue C (`[this+0x28]`, `u32` count `[this+0x30]`) across
+/// Pass 1 -> Pass 2 in two-view stereo (`0x2348390`, called at `renderWorldInternal` epilogue
+/// right before `RenderGraph::Execute`).
+///
+/// Normally `0x2348390` registers Queue C's custom render-graph passes + dependency edges into
+/// the render graph and then zeroes `[this+0x30] = 0`, leaving Pass 2 with zero Queue-C passes
+/// (dropping ground water puddles and foreground particles in Pass 2). On Pass 1 we preserve
+/// `[this+0x28]` / `[this+0x30]` so Pass 2 registers the identical Queue-C passes and drains
+/// `[this+0x30]` cleanly to `0`.
+unsafe extern "C" fn detour_rg_queue_c_drain(this: *mut c_void, arg1: *mut c_void) {
+    let orig_addr = ORIG_RG_QUEUE_C_DRAIN.load(Ordering::Acquire);
+    let orig: SubmissionQueueDrainFn = std::mem::transmute(orig_addr);
+
+    if !IN_TWO_VIEW_PASS1.load(Ordering::Acquire) || this.is_null() {
+        orig(this, arg1);
+        return;
+    }
+
+    let base = this.cast::<u8>();
+    let qc_ptr = *(base.add(0x28).cast::<usize>());
+    let qc_count = *(base.add(0x30).cast::<u32>());
+
+    orig(this, arg1);
+
+    *(base.add(0x28).cast::<usize>()) = qc_ptr;
+    *(base.add(0x30).cast::<u32>()) = qc_count;
+
+    if qc_count > 0 && !LOGGED_QC_REPLAY.swap(true, Ordering::AcqRel) {
+        log_line(&format!(
+            "flat3d-aw2-proxy: W4 preserved Pass-1 Queue C for Pass 2 (qC={qc_count})"
         ));
     }
 }
@@ -1357,39 +1436,51 @@ unsafe extern "C" fn detour_render_hud(this: *mut c_void) {
     // (`0x220b323`) while `renderHUD` executes, then restore `3840` immediately on return.
     *sc_w_ptr = eye_w;
 
+    HUD_SEEN.store(true, Ordering::Release);
     if LEFT_EYE_CAPTURED.load(Ordering::Acquire) {
-        let created_rt = *(this.cast::<u8>().add(0x448).cast::<*const *const u8>());
-        let mut swapped = false;
-        if !created_rt.is_null() {
-            let tex = *created_rt;
-            let (res, st) = read_tex_res_and_state(tex);
-            swapped = with_active_cmd_list(base, |cmd_list| {
-                sbs_d3d12::swap_in_left_eye_for_hud(cmd_list, res, st)
-            })
-            .unwrap_or(false);
-        }
-        if swapped {
-            // Draw 1920x1080 HUD onto Eye::Left inside `m_pCreatedColorTarget`.
+        if LEFT_HUD_BAKED.swap(false, Ordering::AcqRel) {
+            // Eye::Left already received its 1920x1080 HUD before `capture_left_eye`; draw
+            // Eye::Right's HUD once in-place with zero intermediate `CopyResource` swaps.
             orig(this);
-
-            let created_rt_after = *(this.cast::<u8>().add(0x448).cast::<*const *const u8>());
-            if !created_rt_after.is_null() {
-                let tex = *created_rt_after;
-                let (res, st) = read_tex_res_and_state(tex);
-                let _ = with_active_cmd_list(base, |cmd_list| {
-                    sbs_d3d12::restore_right_eye_after_left_hud(cmd_list, res, st)
-                });
-            }
-            // Draw identical 1920x1080 HUD onto Eye::Right inside `m_pCreatedColorTarget`.
-            orig(this);
-
             if !LOGGED_HUD_DUPLICATION.swap(true, Ordering::AcqRel) {
                 log_line(&format!(
-                    "flat3d-aw2-proxy: W5 HUD duplicated to both {eye_w}x{eye_h} eyes (sc_w clamped {sc_w}->{eye_w} during renderHUD)"
+                    "flat3d-aw2-proxy: W5 HUD direct-baked to both {eye_w}x{eye_h} eyes (zero-swap fast path, sc_w clamped {sc_w}->{eye_w})"
                 ));
             }
         } else {
-            orig(this);
+            let created_rt = *(this.cast::<u8>().add(0x448).cast::<*const *const u8>());
+            let mut swapped = false;
+            if !created_rt.is_null() {
+                let tex = *created_rt;
+                let (res, st) = read_tex_res_and_state(tex);
+                swapped = with_active_cmd_list(base, |cmd_list| {
+                    sbs_d3d12::swap_in_left_eye_for_hud(cmd_list, res, st)
+                })
+                .unwrap_or(false);
+            }
+            if swapped {
+                // Draw 1920x1080 HUD onto Eye::Left inside `m_pCreatedColorTarget`.
+                orig(this);
+
+                let created_rt_after = *(this.cast::<u8>().add(0x448).cast::<*const *const u8>());
+                if !created_rt_after.is_null() {
+                    let tex = *created_rt_after;
+                    let (res, st) = read_tex_res_and_state(tex);
+                    let _ = with_active_cmd_list(base, |cmd_list| {
+                        sbs_d3d12::restore_right_eye_after_left_hud(cmd_list, res, st)
+                    });
+                }
+                // Draw identical 1920x1080 HUD onto Eye::Right inside `m_pCreatedColorTarget`.
+                orig(this);
+
+                if !LOGGED_HUD_DUPLICATION.swap(true, Ordering::AcqRel) {
+                    log_line(&format!(
+                        "flat3d-aw2-proxy: W5 HUD duplicated to both {eye_w}x{eye_h} eyes (sc_w clamped {sc_w}->{eye_w} during renderHUD)"
+                    ));
+                }
+            } else {
+                orig(this);
+            }
         }
     } else {
         // Menu / loading / Bink FMV frame (`renderWorld` did not run): render once at 1920x1080
