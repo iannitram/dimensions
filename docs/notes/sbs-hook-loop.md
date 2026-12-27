@@ -19,20 +19,24 @@ flowchart TD
 
 ## Role Split: Overseer vs. Delegated Workers
 
-- **Overseer (primary session):** Picks the issue, searches the entire private game research folder and `knowledge-base/wiki/`, turns visual/log defects into exact mathematical constraints, slices bounded disassembly ranges to `/tmp/*.asm`, synthesizes worker reports into `CODE-MAP*.md`, implements the 3-file ruling 52 changes, and judges live hardware captures.
-- **Delegated workers (configured in `CLAUDE.local.md`):** Always handle disassembly, shader dumps, caller/xref tracing, and bounded function-family unpacks in parallel (cloud APIs such as OpenRouter or Anthropic, CLI coding agents, or local `llama.cpp` / OpenCode models).
-- **Mechanical primary-session disassembly ban:** Never print raw disassembly, SPIR-V dumps, or binary-wide xref sweeps to primary-session stdout — not even "quick" 30-line peeks after a regression or context compaction. The primary session may only (a) redirect `objdump` / `spirv-dis` silently to `/tmp/*.asm` as worker input, or (b) inspect a single `<= 32`-byte window at an **already-mapped** address solely to extract exact ruling 52 pattern bytes. Never hand a worker "the game" unbounded.
+- **Overseer (primary session):** Picks the issue, preps the virtual Full-SBS display (`#568`), checks worker pool budgets in `CLAUDE.local.md`, searches the entire private game research folder and `knowledge-base/wiki/`, turns visual/log defects into exact mathematical constraints, slices bounded code/disassembly scopes to `/tmp/*.asm` or brief files, synthesizes worker reports into `CODE-MAP*.md`, implements the 3-file ruling 52 changes, and judges captures.
+- **Delegated workers (configured in `CLAUDE.local.md`):** Always handle multi-file source-code dives, call-chain audits, disassembly, shader dumps, caller/xref tracing, and bounded function-family unpacks — using the cheapest fitting budgeted lane from `CLAUDE.local.md` (zero-cost local model when idle, OpenRouter, Claude API Agent SDK, or Codex CLI; check remaining pool budgets before choosing a lane).
+- **Mechanical primary-session code-dive & disassembly ban:** Never burn primary-session context sweeping unfamiliar multi-file codebases or printing raw disassembly, SPIR-V dumps, or binary-wide xref sweeps to primary-session stdout — not even "quick" 30-line peeks after a regression or context compaction. The primary session may only (a) read targeted files it is actively planning or editing, (b) redirect `objdump` / `spirv-dis` silently to `/tmp/*.asm` as worker input, or (c) inspect a single `<= 32`-byte window at an **already-mapped** address solely to extract exact ruling 52 pattern bytes. Never hand a worker "the game" or "the repo" unbounded.
 
 ## The Six Steps
 
-### 1. Cold Boot: Pick Issue & Load Touchstones
+### 1. Cold Boot: Pick Issue, Prep Virtual Display & Load Touchstones
 1. Pick an unblocked issue (or active sub-defect) and mark it `in-progress` per [AGENTS.md](../../AGENTS.md).
-2. Read `CLAUDE.local.md` for the local private research directory and active worker-delegation recipes.
-3. Open the game's 3-file modular map in the private research folder (creating the split if a new game only has one file):
+2. Read `CLAUDE.local.md` for the local private research directory, virtual-display commands, budget-check command, and active worker-delegation recipes.
+3. **Trigger `"Let's prep game X"` (`#568`, optional `<W>x<H>@<Hz>`, default `3840x1080@60`):**
+   - Start or verify the virtual Full-SBS display at `<W>x<H>@<Hz>` and export `FLAT3D_DRM_DIR` staged with the captured 3D EDID (`docs/notes/evidence/2026-12-06-glasses/3d-mode.edid.hex`) so iterative runs do not require physical glasses.
+   - Verify `flat3d-inject status --json` reports `"glasses": "3d"` and the virtual output matches `<W>x<H>`.
+   - Check worker pool budgets (per `CLAUDE.local.md`) so the first code or disassembly dive immediately routes to an available `free` or `push` lane.
+4. Open the game's 3-file modular map in the private research folder (creating the split if a new game only has one file):
    - `CODE-MAP.md`: neutral, factual engine architecture, structs, render-target lifecycles, pass order, active hooks, and open leads (written by what the code does, not biased to one bug).
    - `CODE-MAP-RULED-OUT.md`: two-tier negative-proof registry preserving all research across issues — **(a) permanent engine hazards** (hardware-bisected regressions, destructive queue drains, global timers/counters, `0 -> 1` async fence wrappers, ruling 78 AER; never patch for any issue) and **(b) per-issue symptom eliminations** (tagged to `#N` with disassembly proof; do not re-test for `#N`'s symptom, but explicitly open to re-audit when a new issue investigates a different symptom).
-   - `CODE-MAP-HISTORY.md`: chronological wave syntheses and live hardware probe measurements (newest at top).
-4. Search [knowledge-base/wiki/](../../knowledge-base/wiki/README.md) for matching engine, graphics API, or symptom tags.
+   - `CODE-MAP-HISTORY.md`: chronological wave syntheses and live probe measurements (newest at top).
+5. Search [knowledge-base/wiki/](../../knowledge-base/wiki/README.md) for matching engine, graphics API, or symptom tags.
 
 ### 2. Search Existing Code Map & Reports First (Mandatory Gate)
 - Before slicing or delegating **any** address range — including on a cold boot, after context compaction, or when a live check surfaces a new regression symptom — `grep` across **every** markdown file in the game's private research folder (`CODE-MAP.md`, `CODE-MAP-RULED-OUT.md`, full `CODE-MAP-HISTORY.md`, and existing raw worker `*.md` reports) plus [knowledge-base/wiki/](../../knowledge-base/wiki/README.md) for the candidate RVAs/VAs, struct offsets, and subsystem names.
@@ -63,10 +67,10 @@ flowchart TD
    - `tools/re/test_<game>.py` (site count, hook/patch kind assertions)
 4. Cross-build inside `$FLAT3D_BUILD_BOX` (`tools/build-win.sh`), run the game's `tools/re/test_<game>.py` against the local executable, and run `tools/check.sh` (`exit 0`).
 
-### 6. Verify Live on Full-SBS Display Hardware
-1. Launch with the glasses in Full-SBS 3D mode (`3840x1080 @ 60 Hz`) and two real views per frame (never AER, ruling 78).
+### 6. Verify Live on Full-SBS Display (Virtual Dev Loop -> Physical Final Sign-Off)
+1. **Iterative debugging (`#568`):** Launch against the virtual Full-SBS display (`3840x1080 @ 60 Hz`, or the target `<W>x<H>@<Hz>`) with `FLAT3D_DRM_DIR` exported and two real views per frame (never AER, ruling 78) — no physical glasses required while iterating on hooks, shaders, passes, or HUD alignment.
 2. Verify in the runtime log that every ruling 52 site reports a unique match and sustained frame rate holds **`>= 30.0` real fps** (ruling 66).
-3. Capture a Full-SBS frame plus `4x` zoomed left/right crops of the target visual feature; inspect the images directly to confirm stereo parity, true depth disparity, zero new artifacts, and `~0 px` HUD disparity.
+3. Capture a Full-SBS frame plus `4x` zoomed left/right crops of the target visual feature (and run `flat3d-inject xray` where applicable); inspect the images directly to confirm stereo parity, true depth disparity, zero new artifacts, and `~0 px` HUD disparity.
 4. Stop the game process cleanly by exact executable name (`pkill -x <Game>.exe`, **never** `pkill -f`) and clean temporary capture files in `/tmp`.
 5. **If the check fails or regresses:** revert the unverified site, record the exact failure and proof in `CODE-MAP-RULED-OUT.md` and `CODE-MAP-HISTORY.md`, and loop back to **Step 2** (search the full private research folder for the newly implicated subsystem before slicing any new worker wave).
-6. **If the check passes:** update `CODE-MAP*.md` (and add a reusable [knowledge-base/wiki/](../../knowledge-base/wiki/README.md) entry when a cross-game pattern was solved), post concise verification evidence on the issue, and open the PR following [AGENTS.md](../../AGENTS.md) Rules 3–8.
+6. **If the check passes:** update `CODE-MAP*.md` (and add a reusable [knowledge-base/wiki/](../../knowledge-base/wiki/README.md) entry when a cross-game pattern was solved), post concise verification evidence on the issue, and open the PR following [AGENTS.md](../../AGENTS.md) Rules 3–8. Reserve the physical Xreal One Pro glasses for final optical comfort sign-off, USB-C hotplug / mode-switch verification (`M34`, `M35`, `#427`), and `works-now` owner gates in `sessions/*.toml`.
