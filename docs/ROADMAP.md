@@ -329,6 +329,25 @@ Features deferred until after the 1.0 six-game milestone:
 - **Xreal One Pro host control (`#512`, `after-1.0`):** Use the imported `169.254.2.1:52999` USB/TCP client (`third_party/xreal/xreal_one_protocol.py` from `btolfa/xreal-deck`) in the app and automated test harness for keep-awake (`SET_WEAR_DETECTION`, `SET_SLEEP_LEVEL`), display/spatial settings, and (pending peer verification) 2D/3D Full-SBS mode switching alongside the Xreal Eye camera without the Android/Unity Xreal SDK.
 - **Additional `after-1.0` backlog:** Planet of Lana (`#45`, `#48`), Forza Horizon 6 (ruling 45), generic DX12 stereo outside the six (`#11`, unless needed as 007 First Light's fallback), Steam Frame OpenXR compatibility (`#12`), Uncharted 3 (`#13`), convergence/pop-out controls (`#4`), big-bucket survey (`#8`), and additional game stores (`#357`–`#359`).
 
+### Post-1.0 Game Wishlist (`#571`, `after-1.0`)
+
+Cultivated queue of future titles to bring to true same-frame Full-SBS (`3840x1080 @ 60 Hz`) after the 1.0 roster:
+
+- **PC / Proton titles:**
+  - **Final Fantasy VII Rebirth** (UE4 / DX12)
+  - **Control Resonant** (Remedy Northlight / DX12)
+  - **Clair Obscur: Expedition 33** (UE5 / DX12)
+  - **Crisis Core – Final Fantasy VII – Reunion** (UE4 / DX12)
+  - **Final Fantasy XVI** (Square Enix custom engine / DX12)
+  - **Final Fantasy XII: The Zodiac Age** (Square Enix custom engine / DX11)
+  - **Planet of Lana** (`#45`, `#48`), **Forza Horizon 6** (ruling 45), **Uncharted: Legacy of Thieves Collection** (`#13`)
+- **Native Universal ports (Linux native Full-SBS, following the `ACNH-Universal` `native` route pattern):**
+  - **Wipeout Universal**
+  - **The Legend of Zelda: Tears of the Kingdom Universal**
+  - **The Legend of Zelda: Ocarina of Time Universal**
+  - **inFAMOUS 1 & 2 Universal**
+  - **Super Mario Galaxy 1 & 2 Universal**
+
 ## Archive: Quest 2 & Zero Company history (to 2026-11-18)
 
 Prior Quest 2 / WiVRn / `flat3d-viewer` work is preserved in git at tag `quest-wivrn-last` (ruling 61) and in `docs/plans/roadmap-v2/progress.md` (Waves 0–6, `WP-00`..`WP-38`). Where any historical note below differs from Phases 1–3 above, Phases 1–3 above govern.
