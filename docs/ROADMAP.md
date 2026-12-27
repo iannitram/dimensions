@@ -22,7 +22,7 @@ Where the project stands and the step-by-step execution plan to 1.0. The spec is
 
 ## Where it stands (2026-12-26)
 
-- **Four games verified `works-now` end-to-end on Xreal One Pro (`3840x1080 @ 60 Hz` Full-SBS):** **Marvel's Spider-Man 2** (`steam:2651280`), **DEATH STRANDING 2: ON THE BEACH** (`steam:3280350`), **007 First Light** (`steam:3768760`), and **Animal Crossing: New Horizons** (`native:acnh-universal` via `ACNH-Universal`). See [README.md](../README.md#supported-games-works-now) for live measurements and route highlights.
+- **Six games at `works-now` Full-SBS (`3840x1080 @ 60 Hz`):** **Marvel's Spider-Man 2** (`steam:2651280`), **DEATH STRANDING 2: ON THE BEACH** (`steam:3280350`), **007 First Light** (`steam:3768760`), **Animal Crossing: New Horizons** (`native:acnh-universal`), **Mafia: The Old Country** (`steam:1941540`), and **The Alters** (`steam:1601570`); **Alan Wake 2** (`epic:AlanWake2`) and **WipEout Omega Collection** (`native:wipeout-universal`) are live-verified on headless `gamescope` virtual Full-SBS awaiting physical glasses sign-off. See [README.md](../README.md#supported-games-works-now) for live measurements and route highlights.
 - **Historical post-X1 baseline (2026-12-11):**
 
 - **X1 deletion (`#428`, `#429`, `#430`) lands first after tag `quest-wivrn-last`:** Every Quest-2, WiVRn, `adb`, `watch` daemon, battery/heat health, PipeWire/OpenXR `crates/viewer`, Vulkan `crates/ui-layer`, `headsets/`, `eye_view.rs`, `play_3d.rs`, `headset_page.rs`, Heroic (`heroic.rs`, `heroic_wrapper.rs`), `third_party/SpidyVR` submodule, and dead first wrapper path (`prepare`/`run`/`exec_spec`) is removed (rulings 61, 64, 73, 76).
@@ -341,8 +341,8 @@ Cultivated queue of future titles to bring to true same-frame Full-SBS (`3840x10
   - **Final Fantasy XVI** (Square Enix custom engine / DX12)
   - **Final Fantasy XII: The Zodiac Age** (Square Enix custom engine / DX11)
   - **Planet of Lana** (`#45`, `#48`), **Forza Horizon 6** (ruling 45), **Uncharted: Legacy of Thieves Collection** (`#13`)
-- **Native Universal ports (Linux native Full-SBS, following the `ACNH-Universal` `native` route pattern):**
-  - **Wipeout Universal**
+- **Native Universal ports (Linux native Full-SBS, following the `ACNH-Universal` & `Wipeout-Universal` `native` route pattern):**
+  - **Wipeout Universal** *(implemented via `Wipeout-Universal#241` & `#575`; `59.7–60.0` real fps on virtual-SBS, awaiting physical glasses sign-off)*
   - **The Legend of Zelda: Tears of the Kingdom Universal**
   - **The Legend of Zelda: Ocarina of Time Universal**
   - **inFAMOUS 1 & 2 Universal**
