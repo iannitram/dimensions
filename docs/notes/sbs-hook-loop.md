@@ -29,8 +29,18 @@ flowchart TD
 1. Pick an unblocked issue (or active sub-defect) and mark it `in-progress` per [AGENTS.md](../../AGENTS.md).
 2. Read `CLAUDE.local.md` for the local private research directory, virtual-display commands, budget-check command, and active worker-delegation recipes.
 3. **Trigger `"Let's prep game X"` (`#568`, optional `<W>x<H>@<Hz>`, default `3840x1080@60`):**
-   - Start or verify the virtual Full-SBS display at `<W>x<H>@<Hz>` and export `FLAT3D_DRM_DIR` staged with the captured 3D EDID (`docs/notes/evidence/2026-12-06-glasses/3d-mode.edid.hex`) so iterative runs do not require physical glasses.
-   - Verify `flat3d-inject status --json` reports `"glasses": "3d"` and the virtual output matches `<W>x<H>`.
+   - Start the zero-root virtual Full-SBS display and load its `FLAT3D_DRM_DIR` environment:
+     ```bash
+     # Desktop Mode virtual monitor (shows in kscreen-doctor/xrandr/xdotool/spectacle; add --primary for 0,0 placement):
+     tools/virtual-sbs.sh start --res 3840x1080 --hz 60 --backend kwin
+     eval "$(tools/virtual-sbs.sh env)"
+     tools/virtual-sbs.sh status --json
+     ```
+     Or for an isolated headless `gamescope` session (exact `<W>x<H>@<Hz>` without KDE fractional scaling):
+     ```bash
+     tools/virtual-sbs.sh run --backend gamescope --res 3840x1080 --hz 60 -- <command...>
+     ```
+   - Verify `tools/virtual-sbs.sh status --json` reports `"active": true` and `glasses_status.data.glasses == "3d"`.
    - Check worker pool budgets (per `CLAUDE.local.md`) so the first code or disassembly dive immediately routes to an available `free` or `push` lane.
 4. Open the game's 3-file modular map in the private research folder (creating the split if a new game only has one file):
    - `CODE-MAP.md`: neutral, factual engine architecture, structs, render-target lifecycles, pass order, active hooks, and open leads (written by what the code does, not biased to one bug).
@@ -68,9 +78,9 @@ flowchart TD
 4. Cross-build inside `$FLAT3D_BUILD_BOX` (`tools/build-win.sh`), run the game's `tools/re/test_<game>.py` against the local executable, and run `tools/check.sh` (`exit 0`).
 
 ### 6. Verify Live on Full-SBS Display (Virtual Dev Loop -> Physical Final Sign-Off)
-1. **Iterative debugging (`#568`):** Launch against the virtual Full-SBS display (`3840x1080 @ 60 Hz`, or the target `<W>x<H>@<Hz>`) with `FLAT3D_DRM_DIR` exported and two real views per frame (never AER, ruling 78) — no physical glasses required while iterating on hooks, shaders, passes, or HUD alignment.
+1. **Iterative debugging (`#568`):** Run against the virtual Full-SBS display (`tools/virtual-sbs.sh start --res 3840x1080 --hz 60 --backend kwin` + `eval "$(tools/virtual-sbs.sh env)"`, or `tools/virtual-sbs.sh run --backend gamescope --res 3840x1080 --hz 60 -- <cmd>`) with two real views per frame (never AER, ruling 78) — no physical glasses required while iterating on hooks, shaders, passes, or HUD alignment.
 2. Verify in the runtime log that every ruling 52 site reports a unique match and sustained frame rate holds **`>= 30.0` real fps** (ruling 66).
-3. Capture a Full-SBS frame plus `4x` zoomed left/right crops of the target visual feature (and run `flat3d-inject xray` where applicable); inspect the images directly to confirm stereo parity, true depth disparity, zero new artifacts, and `~0 px` HUD disparity.
-4. Stop the game process cleanly by exact executable name (`pkill -x <Game>.exe`, **never** `pkill -f`) and clean temporary capture files in `/tmp`.
+3. Capture a Full-SBS frame (`tools/virtual-sbs.sh capture /tmp/sbs-frame.png` or in-hook probe) plus `4x` zoomed left/right crops of the target visual feature, and run `flat3d-inject xray /tmp/sbs-frame.png --json`; inspect the images directly to confirm stereo parity, true depth disparity, zero new artifacts, and `~0 px` HUD disparity.
+4. Stop the game process cleanly by exact executable name (`pkill -x <Game>.exe`, **never** `pkill -f`), tear down the virtual display (`tools/virtual-sbs.sh stop`) when finished with the session, and clean temporary capture files in `/tmp`.
 5. **If the check fails or regresses:** revert the unverified site, record the exact failure and proof in `CODE-MAP-RULED-OUT.md` and `CODE-MAP-HISTORY.md`, and loop back to **Step 2** (search the full private research folder for the newly implicated subsystem before slicing any new worker wave).
 6. **If the check passes:** update `CODE-MAP*.md` (and add a reusable [knowledge-base/wiki/](../../knowledge-base/wiki/README.md) entry when a cross-game pattern was solved), post concise verification evidence on the issue, and open the PR following [AGENTS.md](../../AGENTS.md) Rules 3–8. Reserve the physical Xreal One Pro glasses for final optical comfort sign-off, USB-C hotplug / mode-switch verification (`M34`, `M35`, `#427`), and `works-now` owner gates in `sessions/*.toml`.
