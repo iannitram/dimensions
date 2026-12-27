@@ -1,0 +1,19 @@
+# WipEout Omega Collection on Wipeout-Universal (store key native:wipeout-universal)
+#
+# Outside 1.0 (ruling 79, #571): native two-camera PSVR Full-SBS stereo (3840x1080, 1920x1080 per
+# eye, zero head-steering, zero OpenXR) implemented directly in Wipeout-Universal.
+
+store-key: native:wipeout-universal
+name: WipEout Omega Collection
+stereo-status: build
+route: native
+stereo-route: native: Wipeout-Universal PSVR dual-eye full sbs 3840x1080
+stereo-engine: custom
+stereo-api: vulkan
+stereo-mod: https://github.com/iannitram/Wipeout-Universal
+stereo-free: yes
+stereo-safe: yes
+stereo-checked: 2026-12-26
+depth-min: 0
+depth-max: 100
+depth-default: 64
