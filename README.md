@@ -6,7 +6,7 @@ Play installed single-player PC games in **true stereoscopic 3D** — two real c
 
 - **SteamOS platform, desktop app, and Game Mode plugin are live:** A stateless Rust engine (`flat3d-inject` and `flat3d-run`), an `iced` Desktop Mode companion app (`flat3d-app`, packaged as an AppImage), and a SteamOS Game Mode **Decky Loader** Quick Access Menu plugin are built and running on hardware.
 - **Live in-game 3D controls (M41, ruling 79):** Both the desktop app and the Decky QAM panel drive a live 3DS-style stereo depth slider (`0..100`) and 2D/3D toggle while a game is running, without restarting the game.
-- **Five games supported and verified end-to-end (`works-now`):** **Marvel's Spider-Man 2**, **DEATH STRANDING 2: ON THE BEACH**, **007 First Light**, **Animal Crossing: New Horizons**, and **Mafia: The Old Country** are verified live in Full-SBS 3D on hardware. Three more titles are actively running stereo in polish, with the next wave of Unreal Engine 4/5 and custom-engine titles queued up.
+- **Six games supported (`works-now`):** **Marvel's Spider-Man 2**, **DEATH STRANDING 2: ON THE BEACH**, **007 First Light**, **Animal Crossing: New Horizons**, **Mafia: The Old Country**, and **The Alters** are running full two-view `3840x1080` stereo, with **Alan Wake 2** and **WipEout Omega Collection** verified live on virtual Full-SBS (`3840x1080 @ 60 Hz`) awaiting physical glasses sign-off.
 
 ## Goals and ground rules
 
@@ -40,14 +40,15 @@ See [SPEC.md](SPEC.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/notes/DECISION
 | **007 First Light** | IO Interactive Glacier (DX12) | `glacier` (`Retail/dinput8.dll` two-view Stage 6 hook + `own_sbs` DX12 Full-SBS compositor) | Two real eye views/frame at **44.2–46.1 real fps** in gameplay (`106–114` real fps in title/menus; `80.9` real fps in live flat mode), exact `16:9` aspect spoofing including fractional-scaled Wayland/Xwayland desktops, lightweight `DrawUI` diff HUD at `0 px` disparity, seamless `x = 1920` convergence zoom, offline network guard, and live M41 depth / `F8` toggle |
 | **Animal Crossing: New Horizons** | Custom (`ACNH-Universal`, Vulkan) | `native` (`video.stereo = sbs`, two-view `c3D_Main` + twin target Vulkan Full-SBS) | Two real eye views/frame at locked **30.0 real fps** (`9.7–12.4 ms` replay, `12–13%` GPU busy), symmetric `CalcGPU` camera split (shared shadow cascades, zero strobe), seam-free aspect-preserving convergence crop-zoom (`0` black seam columns), direct dual-eye swapchain blit (zero cross-eye bleed on Wayland and scaled Xwayland), `0 px`-disparity UI + mono-SBS loading screens, and live M41 depth / 3D / SBS control (`< 1 s`) |
 | **Mafia: The Old Country** | Unreal Engine 5 (DX12) | `mafia` (`dxgi.dll` UE5 stereo proxy + lock-free D3D12 HUD replay + NoesisGUI `16:9` layout hook) | Two real eye views/frame at **50.7–52.3 real fps** in outdoor gameplay (**58.0 real fps** in the 3D main menu) at native `3840x1080` Full-SBS with zero lowered game settings, data-only PE/signature gating and deterministic game-thread readiness (zero executable patches), VSM stereo shadow parity fix, crisp `1:1` (`16:9`) per-eye menus, subtitles, objective markers, and Pause/Journal UI, clean `x = 1920` seam, and live M41 depth / flat-2D / `F8` / `F9` controls |
+| **The Alters** | Unreal Engine 5.5 (DX12) | `alters` (`dxgi.dll` UE5 `-emulatestereo` camera hook + lock-free D3D12 per-eye HUD replay) | Two real eye views/frame at **50.0–51.3 real fps** in 3D outdoor gameplay (**60.0 real fps** menus, **55.0 real fps** pause) at native `3840x1080` Full-SBS, 6/6 unique Ruling-52 `.text` pattern scans (zero hardcoded RVAs), live game FOV + symmetric IPD + off-axis convergence, lock-free open-addressed `ui_sbs` backbuffer RTV tracking, and live M41 depth / flat-2D (`0 px`) control |
 
-### In progress (stereo running, in active polish)
+### In progress (virtual-SBS verified, awaiting physical glasses sign-off)
 
-| Game | Engine / API | Current status & remaining polish |
+| Game | Engine / API | Current status & verification |
 |---|---|---|
-| **The Alters** | Unreal Engine 5.5 (DX12) | UE5 `-emulatestereo` + custom `dxgi.dll` camera & D3D12 per-eye HUD replay running live game FOV, symmetric IPD, and off-axis convergence; undergoing final end-to-end session polish |
-| **Alan Wake 2** | Remedy Northlight (DX12) | Same-frame two-view `renderWorld` Full-SBS stereo running at 30+ real fps (FSR Quality) with per-eye temporal reset and dual-eye Coherent Gameface HUD + pause menu; finishing live-action Bink FMV verification, Epic SteamOS launcher discovery, and final chapter sign-off |
-| **Control Ultimate Edition** | Remedy Northlight (DX11 / DX12) | Verified hook map complete; Quiver-free `threshold` DX12 Full-SBS `version.dll` proxy built alongside the DX11 Geo-11 route for head-to-head on-device A/B evaluation |
+| **Alan Wake 2** | Remedy Northlight (DX12) | Same-frame two-view `renderWorld` Full-SBS verified on `3840x1080 @ 60 Hz` virtual-SBS at **38.7–42.2 real fps** in Cauldron Lake (**54.5 real fps** in Mind Place) at FSR Quality (`render_scale = 0.667`) + High textures; `RG_QUEUE_C_DRAIN` restores 100% of Pass-2 water puddles, sky/tree reflections, and raindrop/leaf particles, zero-swap Left-eye HUD bake, `FSR4_UPGRADE=0` guard, and live M41 control; awaiting physical glasses sign-off |
+| **WipEout Omega Collection** | Custom (`Wipeout-Universal`, Vulkan) | True native same-frame two-camera PSVR dual-eye Full-SBS (`native:wipeout-universal`, zero OpenXR, zero head-steering) verified on `3840x1080 @ 60 Hz` virtual-SBS at locked **59.7–60.0 real fps** (`1920x1080` per eye, `layers=[0,1]`) across Cockpit & Chase views, sRGB-exact `PostProcessingPass::RenderSbs`, unclipped `108°` 16:9 VR menus, and live M41 depth / 2D / SBS control; awaiting physical glasses sign-off |
+| **Control Ultimate Edition** | Remedy Northlight (DX11 / DX12) | Verified hook map complete; Quiver-free `threshold` DX12 Full-SBS `version.dll` proxy compiled cleanly alongside the DX11 Geo-11 route; awaiting game library drive mount for live verification |
 
 ### Future games (post-1.0 backlog)
 
@@ -62,8 +63,7 @@ Planned next targets across Unreal Engine 4/5, Northlight, custom Square Enix en
   - **Final Fantasy XII: The Zodiac Age** (Square Enix custom engine / DX11)
   - **ACE COMBAT 7: SKIES UNKNOWN** (Unreal Engine 4 / DX11 — static `Nimbus` + `IStereoRenderingDevice` binary hook map complete; awaiting library drive mount and flight verification)
   - **Additional PC backlog:** *Planet of Lana*, *Forza Horizon 6*, *Uncharted: Legacy of Thieves Collection*
-- **Native Universal ports (Linux native Full-SBS, same pattern as `ACNH-Universal`):**
-  - **Wipeout Universal**
+- **Native Universal ports (Linux native Full-SBS, same pattern as `ACNH-Universal` & `Wipeout-Universal`):**
   - **The Legend of Zelda: Tears of the Kingdom Universal**
   - **The Legend of Zelda: Ocarina of Time Universal**
   - **inFAMOUS 1 & 2 Universal**
