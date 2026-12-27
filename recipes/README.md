@@ -61,6 +61,21 @@ A recipe's other keys are its route's settings, checked by `check_route_settings
 | ac7-sbs | `ac7-convergence-m` | a number from `1.0` to `500.0` (optional, default `10.0`) |
 | ac7-sbs | `ac7-world-scale` | a number from `0.5` to `20.0` (optional, default `4.0`) |
 | ac7-sbs | `ac7-fov-deg` | a number from `60.0` to `120.0` (optional, default `90.0`) |
+| ue4-sbs | `ue4-sbs-exe-dir` | a relative subfolder without `..` or leading `/` (required) |
+| ue4-sbs | `ue4-sbs-rhi` | `auto`, `dx11`, or `dx12` (optional, default `auto`) |
+| ue4-sbs | `ue4-sbs-ipd-mm` | a number from `40.0` to `85.0` (optional, default `64.0`) |
+| ue4-sbs | `ue4-sbs-convergence-m` | `0` or a number from `0.3` to `100.0` (optional, default `3.0`) |
+| ue4-sbs | `ue4-sbs-fallback-fov-deg` | a number from `30.0` to `150.0` (optional, default `85.0`) |
+| ue4-sbs | `ue4-sbs-fov-from-game` | `yes` or `no` (optional, default `yes`) |
+| ue4-sbs | `ue4-sbs-hud-sbs` | `yes` or `no` (optional, default `yes`) |
+| ue5-sbs | `ue5-sbs-exe-dir` | a relative subfolder without `..` or leading `/` (required) |
+| ue5-sbs | `ue5-sbs-rhi` | `auto`, `dx11`, or `dx12` (optional, default `auto`) |
+| ue5-sbs | `ue5-sbs-ipd-mm` | a number from `40.0` to `85.0` (optional, default `64.0`) |
+| ue5-sbs | `ue5-sbs-convergence-m` | `0` or a number from `0.3` to `100.0` (optional, default `3.0`) |
+| ue5-sbs | `ue5-sbs-fallback-fov-deg` | a number from `30.0` to `150.0` (optional, default `85.0`) |
+| ue5-sbs | `ue5-sbs-fov-from-game` | `yes` or `no` (optional, default `yes`) |
+| ue5-sbs | `ue5-sbs-hud-sbs` | `yes` or `no` (optional, default `yes`) |
+| ue5-sbs | `ue5-sbs-hud-16-9-shift` | `yes` or `no` (optional, default `no`) |
 
-The `aw2` route takes no route-specific keys.
+The `aw2` and `native` routes take no route-specific keys.
 <!-- END GENERATED -->

@@ -49,6 +49,17 @@ impl RouteHandler for NativeRoute {
                 unset: Vec::new(),
                 args: Vec::new(),
             },
+            StoreKey::Native(slug) if slug == "totk-universal" => RouteEnv {
+                env: vec![
+                    ("FLAT3D_STEREO".to_string(), "1".to_string()),
+                    ("TOTK_STEREO".to_string(), "1".to_string()),
+                    ("TOTK_OUTPUT_RES".to_string(), "1920x1080".to_string()),
+                    ("TOTK_WINDOW_SIZE".to_string(), "3840x1080".to_string()),
+                    ("TOTK_FULLSCREEN".to_string(), "1".to_string()),
+                ],
+                unset: Vec::new(),
+                args: Vec::new(),
+            },
             other => {
                 return Err(format!("native route: unsupported store key {other}"));
             }

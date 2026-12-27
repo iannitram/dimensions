@@ -1,0 +1,27 @@
+# SEASON: A letter to the future (Steam appid 695330, store key steam:695330)
+#
+# Two real views per frame via UE 4.27 stereo emulation (`-emulatestereo -windowed
+# -ResX=3840 -ResY=1080`) + cross-compiled dxgi.dll proxy (`tools/build-win.sh --ue4-sbs --install`)
+# supplying live game camera FOV, symmetric IPD, off-axis convergence, and D3D11/D3D12 per-eye HUD
+# replay. Marked `stereo-status: build` pending physical Xreal One Pro optical comfort sign-off.
+
+name: SEASON: A letter to the future
+stereo-status: build
+route: ue4-sbs
+stereo-route: build: dxgi proxy for UE4 stereo emulation + per-eye HUD, full sbs 3840x1080
+stereo-engine: unreal
+stereo-api: dx12
+stereo-mod: none
+stereo-free: yes
+stereo-safe: yes
+stereo-checked: 2026-12-27
+depth-min: 0
+depth-max: 100
+depth-default: 64
+ue4-sbs-exe-dir: Sea/Binaries/Win64
+ue4-sbs-rhi: auto
+ue4-sbs-ipd-mm: 64.0
+ue4-sbs-convergence-m: 4.0
+ue4-sbs-fallback-fov-deg: 75.0
+ue4-sbs-fov-from-game: yes
+ue4-sbs-hud-sbs: yes

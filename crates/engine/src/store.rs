@@ -108,6 +108,52 @@ impl Store for NativeStore {
             });
         }
 
+        // 3. TOTK-Universal (env override, AppImage, or local totk-native build)
+        let totk_dir = std::env::var_os("FLAT3D_TOTK_PATH")
+            .map(PathBuf::from)
+            .filter(|p| p.exists())
+            .map(|p| {
+                if p.is_file() {
+                    p.parent().map(PathBuf::from).unwrap_or(p)
+                } else {
+                    p
+                }
+            })
+            .or_else(|| {
+                let apps = paths.home.join("Applications");
+                let appimages = [
+                    apps.join("TOTK-Universal.AppImage"),
+                    apps.join("totk-universal.AppImage"),
+                ];
+                if appimages.iter().any(|p| p.is_file()) {
+                    return Some(apps);
+                }
+                let dir_candidates = [
+                    (apps.join("TOTK-Universal"), "totk"),
+                    (
+                        paths
+                            .home
+                            .join(".local")
+                            .join("share")
+                            .join("totk-native")
+                            .join("builds"),
+                        "totk",
+                    ),
+                    (paths.home.join(".local").join("bin"), "totk-native"),
+                ];
+                dir_candidates
+                    .into_iter()
+                    .find(|(dir, marker)| dir.join(marker).exists())
+                    .map(|(dir, _)| dir)
+            });
+        if let Some(dir) = totk_dir {
+            out.push(InstalledGame {
+                key: StoreKey::Native("totk-universal".to_string()),
+                name: "The Legend of Zelda: Tears of the Kingdom".to_string(),
+                install_dir: dir,
+            });
+        }
+
         Ok(out)
     }
 

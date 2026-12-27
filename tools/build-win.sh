@@ -24,9 +24,11 @@ while (($#)); do
     --aw2) build_target=aw2; shift ;;
     --alters) build_target=alters; shift ;;
     --mafia) build_target=mafia; shift ;;
+    --ue4-sbs) build_target=ue4-sbs; shift ;;
+    --ue5-sbs) build_target=ue5-sbs; shift ;;
     --target)
       if (($# < 2)); then
-        printf '%s\n' '--target requires a value (uevr, ds2, sm2, 007, ac7, control, aw2, or alters)' >&2
+        printf '%s\n' '--target requires a value (uevr, ds2, sm2, 007, ac7, control, aw2, alters, mafia, ue4-sbs, or ue5-sbs)' >&2
         exit 2
       fi
       build_target="$2"
@@ -44,9 +46,9 @@ while (($#)); do
 done
 
 case "$build_target" in
-  uevr|ds2|sm2|007|ac7|control|aw2|alters|mafia) ;;
+  uevr|ds2|sm2|007|ac7|control|aw2|alters|mafia|ue4-sbs|ue5-sbs) ;;
   *)
-    printf 'unknown --target: %s (expected uevr, ds2, sm2, 007, ac7, control, aw2, or alters)\n' "$build_target" >&2
+    printf 'unknown --target: %s (expected uevr, ds2, sm2, 007, ac7, control, aw2, alters, mafia, ue4-sbs, or ue5-sbs)\n' "$build_target" >&2
     exit 2
     ;;
 esac
@@ -180,6 +182,14 @@ fi
 
 if [[ "$build_target" == mafia ]]; then
   build_cmake_dll_target "mafia-the-old-country" "mafia-cmake" "dxgi.dll" "mafia-the-old-country" "mafia"
+fi
+
+if [[ "$build_target" == ue4-sbs ]]; then
+  build_cmake_dll_target "ue4-sbs" "ue4-sbs-cmake" "dxgi.dll" "ue4-sbs" "ue4-sbs"
+fi
+
+if [[ "$build_target" == ue5-sbs ]]; then
+  build_cmake_dll_target "ue5-sbs" "ue5-sbs-cmake" "dxgi.dll" "ue5-sbs" "ue5-sbs"
 fi
 
 if [[ "$build_target" == aw2 ]]; then

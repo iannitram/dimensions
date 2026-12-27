@@ -1,0 +1,20 @@
+# The Legend of Zelda: Tears of the Kingdom on TOTK-Universal (store key native:totk-universal)
+#
+# Outside 1.0 (ruling 79): native same-frame dual-camera Vulkan Full-SBS stereo (3840x1080,
+# 1920x1080 per eye, zero alternate-eye rendering, zero depth-buffer reprojection) implemented
+# directly in TOTK-Universal (0005-full-sbs-stereo.patch).
+
+store-key: native:totk-universal
+name: The Legend of Zelda: Tears of the Kingdom
+stereo-status: build
+route: native
+stereo-route: native: TOTK-Universal dual-camera Vulkan full sbs 3840x1080
+stereo-engine: custom
+stereo-api: vulkan
+stereo-mod: https://github.com/iannitram/totk-universal
+stereo-free: yes
+stereo-safe: yes
+stereo-checked: 2026-12-27
+depth-min: 0
+depth-max: 100
+depth-default: 50

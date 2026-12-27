@@ -72,14 +72,26 @@ fn native_store_discovers_acnh_and_wipeout_appimage() {
         .join("Wipeout-Universal.AppImage");
     fs::write(&wipeout_appimage, b"stub").expect("wipeout appimage");
 
+    let totk_builds = paths
+        .home
+        .join(".local")
+        .join("share")
+        .join("totk-native")
+        .join("builds");
+    fs::create_dir_all(&totk_builds).expect("totk builds dir");
+    fs::write(totk_builds.join("totk"), b"stub").expect("totk binary");
+
     let games = NATIVE_STORE
         .installed_games(&paths)
         .expect("native installed_games");
-    assert_eq!(games.len(), 2);
+    assert_eq!(games.len(), 3);
     assert_eq!(games[0].key, StoreKey::Native("acnh-universal".into()));
     assert_eq!(games[1].key, StoreKey::Native("wipeout-universal".into()));
     assert_eq!(games[1].name, "WipEout Omega Collection");
     assert_eq!(games[1].install_dir, paths.home.join("Applications"));
+    assert_eq!(games[2].key, StoreKey::Native("totk-universal".into()));
+    assert_eq!(games[2].name, "The Legend of Zelda: Tears of the Kingdom");
+    assert_eq!(games[2].install_dir, totk_builds);
 }
 
 #[test]
@@ -123,6 +135,30 @@ fn native_route_dispatches_per_port_full_sbs_env() {
             ("GOW3_STEREO".into(), "1".into()),
             ("GOW3_STEREO_OUTPUT".into(), "full_sbs".into()),
             ("GOW3_STEREO_MODE".into(), "psvr".into()),
+        ]
+    );
+
+    let totk_game = InstalledGame {
+        key: StoreKey::Native("totk-universal".into()),
+        name: "The Legend of Zelda: Tears of the Kingdom".into(),
+        install_dir: PathBuf::from("/tmp/totk"),
+    };
+    let (_, totk_env) = native::ROUTE
+        .apply(&ApplyContext {
+            game: &totk_game,
+            settings: &settings,
+            paths: &paths,
+            pins: &pins,
+        })
+        .expect("totk apply");
+    assert_eq!(
+        totk_env.env,
+        vec![
+            ("FLAT3D_STEREO".into(), "1".into()),
+            ("TOTK_STEREO".into(), "1".into()),
+            ("TOTK_OUTPUT_RES".into(), "1920x1080".into()),
+            ("TOTK_WINDOW_SIZE".into(), "3840x1080".into()),
+            ("TOTK_FULLSCREEN".into(), "1".into()),
         ]
     );
 
