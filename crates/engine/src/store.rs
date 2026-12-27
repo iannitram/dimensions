@@ -38,7 +38,10 @@ impl Store for NativeStore {
     }
 
     fn installed_games(&self, paths: &EnginePaths) -> Result<Vec<InstalledGame>, ApiError> {
-        let candidates = [
+        let mut out = Vec::new();
+
+        // 1. ACNH-Universal
+        let acnh_candidates = [
             paths.home.join("Applications").join("ACNH-Universal"),
             paths
                 .home
@@ -48,16 +51,64 @@ impl Store for NativeStore {
                 .join("install"),
             paths.home.join(".local").join("bin"),
         ];
-        for dir in candidates {
+        for dir in acnh_candidates {
             if dir.join("acnh").is_file() {
-                return Ok(vec![InstalledGame {
+                out.push(InstalledGame {
                     key: StoreKey::Native("acnh-universal".to_string()),
                     name: "Animal Crossing: New Horizons".to_string(),
                     install_dir: dir,
-                }]);
+                });
+                break;
             }
         }
-        Ok(Vec::new())
+
+        // 2. Wipeout-Universal (env override, AppImage, or local install)
+        let wipeout_dir = std::env::var_os("FLAT3D_WIPEOUT_PATH")
+            .map(PathBuf::from)
+            .filter(|p| p.exists())
+            .map(|p| {
+                if p.is_file() {
+                    p.parent().map(PathBuf::from).unwrap_or(p)
+                } else {
+                    p
+                }
+            })
+            .or_else(|| {
+                let apps = paths.home.join("Applications");
+                let appimages = [
+                    apps.join("Wipeout-Universal.AppImage"),
+                    apps.join("wipeout-x86_64.AppImage"),
+                ];
+                if appimages.iter().any(|p| p.is_file()) {
+                    return Some(apps);
+                }
+                let dir_candidates = [
+                    (apps.join("Wipeout-Universal"), "gow3-probe"),
+                    (
+                        paths
+                            .home
+                            .join(".local")
+                            .join("share")
+                            .join("wipeout-universal")
+                            .join("install"),
+                        "wipeout-launcher",
+                    ),
+                    (paths.home.join(".local").join("bin"), "wipeout-universal"),
+                ];
+                dir_candidates
+                    .into_iter()
+                    .find(|(dir, marker)| dir.join(marker).is_file())
+                    .map(|(dir, _)| dir)
+            });
+        if let Some(dir) = wipeout_dir {
+            out.push(InstalledGame {
+                key: StoreKey::Native("wipeout-universal".to_string()),
+                name: "WipEout Omega Collection".to_string(),
+                install_dir: dir,
+            });
+        }
+
+        Ok(out)
     }
 
     fn add_wrapper(&self, _paths: &EnginePaths, _key: &StoreKey) -> Result<(), ApiError> {
