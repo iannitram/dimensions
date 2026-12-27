@@ -131,6 +131,10 @@ int main() {
     if (alters::facts::kSlotGetStereoProjectionMatrix * 8 != 0x60) return 24;
     if (sizeof(alters::facts::kSlot11Prologue) != 16 || sizeof(alters::facts::kSlot12Prologue) != 15)
         return 25;
+    // M41 live depth mapping and Full-SBS swapchain predicate.
+    if (!near(DepthToIpdMm(0), 0.0) || !near(DepthToIpdMm(64), 64.0) || !near(DepthToIpdMm(100), 100.0)) return 26;
+    if (!near(DepthToIpdMm(-5), 0.0) || !near(DepthToIpdMm(150), 100.0)) return 27;
+    if (!IsFullSbsSwapchain(3840, 1080) || IsFullSbsSwapchain(1920, 1080) || IsFullSbsSwapchain(1920, 1200)) return 28;
     return 0;
 }
 """
@@ -152,7 +156,8 @@ class AltersStereoTests(unittest.TestCase):
         facts = (ALTERS_DIR / "include" / "alters" / "build_facts.hpp").read_text(encoding="utf-8")
         doc = HOOKS_DOC.read_text(encoding="utf-8").lower()
         for name in ("kTimeDateStamp", "kSizeOfImage", "kCheckSum", "kGEngineRva",
-                     "kGetProjectionDataRetRva", "kFakeStereoVtableRva", "kGetProjectionDataRva"):
+                     "kGetProjectionDataRetRva", "kFakeStereoCtorRva", "kFakeStereoVtableRva",
+                     "kGetProjectionDataRva", "kSlot11Rva", "kSlot12Rva"):
             m = re.search(rf"{name} = (0x[0-9a-fA-F]+);", facts)
             self.assertIsNotNone(m, name)
             self.assertIn(f"`0x{int(m.group(1), 16):x}`", doc.replace("0x0a40f00e", "0xa40f00e"), name)

@@ -28,6 +28,22 @@ inline constexpr double kPi = 3.14159265358979323846;
 inline constexpr double kMinGameFovDeg = 20.0;
 inline constexpr double kMaxGameFovDeg = 170.0;
 
+// Ruling 79 / SPEC M41 live depth slider bounds (recipes/1601570-the-alters.recipe).
+// depth = 0 -> 0.0 mm (flat 2D identical eyes); depth = 64 -> 64.0 mm; depth = 100 -> 100.0 mm.
+inline constexpr int kDepthMin = 0;
+inline constexpr int kDepthMax = 100;
+inline constexpr int kDepthDefault = 64;
+
+inline double DepthToIpdMm(int depth) noexcept {
+    if (depth < kDepthMin) depth = kDepthMin;
+    if (depth > kDepthMax) depth = kDepthMax;
+    return static_cast<double>(depth);
+}
+
+inline bool IsFullSbsSwapchain(unsigned width, unsigned height) noexcept {
+    return width >= 3000U && height >= 720U && width >= height * 3U;
+}
+
 // The camera's right axis (FRotationMatrix row 1, the image of +Y), built the way
 // FRotationMatrix / FRotator::Quaternion build it from pitch, yaw and roll in degrees.
 inline Vec3 RightAxis(const Rotator& r) noexcept {

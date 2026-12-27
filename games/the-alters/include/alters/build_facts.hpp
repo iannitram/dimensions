@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Flat to 3D — The Alters (`steam:1601570`) facts for one build of
-// `TheAlters-Win64-Shipping.exe` (171,967,896 bytes), found by static research for #490.
+// Flat to 3D — The Alters (`steam:1601570`) Ruling-52 verified `.text` patterns and build facts
+// for `TheAlters-Win64-Shipping.exe` (171,967,896 bytes, UE 5.5.4 Shipping, #490).
 // Offsets are RVAs from the module base, never absolute addresses.
 
 #pragma once
@@ -12,17 +12,19 @@ namespace alters::facts {
 
 inline constexpr const wchar_t* kExeName = L"TheAlters-Win64-Shipping.exe";
 
-// PE header fields of this exact build (file version 5.5.4.0, `TheAlters-p9_main-CL-654395`).
-// Any other exe is refused before anything in it is dereferenced.
+// PE header fields of the audited build (file version 5.5.4.0, `TheAlters-p9_main-CL-654395`).
 inline constexpr std::uint32_t kTimeDateStamp = 0x34b63bf5;
 inline constexpr std::uint32_t kSizeOfImage = 0xa7e9000;
 inline constexpr std::uint32_t kCheckSum = 0x0a40f00e;
 
-// GEngine (UEngine*) global. This is a fixed address for this build only: the research step
-// under ruling 52 still owes a byte pattern for it. Before it is used, the proxy checks that
-// it lies inside the module's .data section, and the stereo device behind it must carry a
-// vtable whose slots 11 and 12 match the prologues below; otherwise nothing is changed.
+// Audited build RVAs (cross-checked against runtime unique `.text` pattern scans).
 inline constexpr std::uint32_t kGEngineRva = 0x9d26990;
+inline constexpr std::uint32_t kGetProjectionDataRva = 0x3a38480;
+inline constexpr std::uint32_t kGetProjectionDataRetRva = 0x3a38905;
+inline constexpr std::uint32_t kFakeStereoCtorRva = 0x3f05fa0;
+inline constexpr std::uint32_t kFakeStereoVtableRva = 0x7fbd598;
+inline constexpr std::uint32_t kSlot11Rva = 0x3f0eb30;
+inline constexpr std::uint32_t kSlot12Rva = 0x3f1de10;
 
 // UEngine::StereoRenderingDevice (TSharedPtr<IStereoRendering>, thread-safe mode):
 // {object*, FReferenceControllerBase*}.
@@ -30,24 +32,11 @@ inline constexpr std::size_t kEngineStereoDeviceOffset = 0xfa8;
 inline constexpr std::size_t kEngineStereoControllerOffset = 0xfb0;
 
 // FReferenceControllerBase: {vtable, int32 SharedReferenceCount, int32 WeakReferenceCount}.
-// Checked against the release sequences in ULocalPlayer::GetProjectionData (lock xadd on +0x8,
-// then vtable slot 0; lock xadd on +0xc, then vtable slot 1).
 inline constexpr std::size_t kControllerSharedCountOffset = 0x8;
 inline constexpr std::size_t kControllerWeakCountOffset = 0xc;
 
-// ULocalPlayer::GetProjectionData entry (game thread, every frame, before slot 11). The proxy
-// hooks it there; its first 18 bytes are checked before the hook is written.
-inline constexpr std::uint32_t kGetProjectionDataRva = 0x3a38480;
-
-// Return address of the CalculateStereoViewOffset call in ULocalPlayer::GetProjectionData
-// (`call rbx`, bytes FF D3 just before it). There, the FRotator* argument points at
-// FMinimalViewInfo.Rotation and the float at +0x18 is FMinimalViewInfo.FOV (inferred).
-inline constexpr std::uint32_t kGetProjectionDataRetRva = 0x3a38905;
+// Offset of FMinimalViewInfo.FOV from FMinimalViewInfo.Rotation at kGetProjectionDataRetRva.
 inline constexpr std::size_t kViewInfoFovOffsetFromRotation = 0x18;
-
-// FFakeStereoRenderingDevice vtable RVA. The live object's vtable must be exactly this; the
-// proxy then copies the vtable the object has.
-inline constexpr std::uint32_t kFakeStereoVtableRva = 0x7fbd598;
 
 // IStereoRendering slots replaced by the proxy.
 inline constexpr std::size_t kSlotCalculateStereoViewOffset = 11;  // byte offset 0x58
@@ -56,7 +45,7 @@ inline constexpr std::size_t kMinVtableSlots = 24;
 inline constexpr std::size_t kMaxVtableSlots = 128;
 
 // FFakeStereoRenderingDevice: float FOV (horizontal degrees) at +0x10, int32 width at +0x14,
-// int32 height at +0x18 (the original slot 12 loads them with movss / movd + cvtdq2ps).
+// int32 height at +0x18.
 inline constexpr std::size_t kFakeDeviceFovOffset = 0x10;
 inline constexpr std::size_t kFakeDeviceWidthOffset = 0x14;
 inline constexpr std::size_t kFakeDeviceHeightOffset = 0x18;
@@ -66,5 +55,53 @@ inline constexpr std::uint8_t kSlot11Prologue[] = {0x48, 0x8B, 0xC4, 0x48, 0x89,
                                                    0x89, 0x70, 0x18, 0x57, 0x48, 0x83, 0xEC, 0x70};
 inline constexpr std::uint8_t kSlot12Prologue[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83,
                                                    0xEC, 0x20, 0xF3, 0x0F, 0x10, 0x41, 0x10};
+
+// Ruling-52 masked `.text` patterns (`-1` = wildcard), each verified to match exactly once in `.text`
+// (see docs/hooks/1601570-the-alters.md).
+inline constexpr int kPatGEngine[] = {
+    0x48, 0x8B, 0x05, -1,   -1,   -1,   -1,   0x49, 0x8B, 0xCF, 0x48, 0x8B,
+    0xB8, 0xA8, 0x0F, 0x00, 0x00, 0x48, 0x8B, 0x07, 0x48, 0x8B, 0x58, 0x58,
+};
+inline constexpr std::size_t kPatGEngineRipOff = 3;
+inline constexpr std::size_t kPatGEngineInsnLen = 7;
+
+inline constexpr int kPatGetProjectionData[] = {
+    0x40, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8D, 0xAC, 0x24, 0x18,
+    0xF4, 0xFF, 0xFF, 0x48, 0x81, 0xEC, 0xE8, 0x0C, 0x00, 0x00, 0x44, 0x0F, 0x29, 0x8C, 0x24,
+    0xC0, 0x0C, 0x00, 0x00, 0x48, 0x8B, 0x05, -1,   -1,   -1,   -1,   0x48, 0x33, 0xC4, 0x48,
+    0x89, 0x85, 0xB0, 0x0B, 0x00, 0x00, 0x33, 0xFF, 0x44, 0x89, 0x4C, 0x24, 0x34, 0x45, 0x8B,
+    0xF1, 0x49, 0x8B, 0xF0,
+};
+
+inline constexpr int kPatSlot11CallSite[] = {
+    0x49, 0x8B, 0x07, 0xFF, 0x90, 0x98, 0x01, 0x00, 0x00, 0x41, 0xB0, 0x01, 0x33, 0xD2,
+    0x48, 0x8B, 0xC8, 0xE8, -1,   -1,   -1,   -1,   0x8B, 0x54, 0x24, 0x34, 0x48, 0x8D,
+    0x4D, 0x90, 0x48, 0x89, 0x4C, 0x24, 0x20, 0x4C, 0x8D, 0x85, 0x88, 0x03, 0x00, 0x00,
+    0x48, 0x8B, 0xCF, 0xF3, 0x0F, 0x10, 0x98, 0x20, 0x03, 0x00, 0x00, 0xFF, 0xD3,
+};
+
+inline constexpr int kPatFakeStereoCtor[] = {
+    0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74,
+    0x24, 0x18, 0x48, 0x89, 0x7C, 0x24, 0x20, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x40,
+    0x48, 0x8D, 0x05, -1,   -1,   -1,   -1,   0x0F, 0x29, 0x74, 0x24, 0x30, 0x48,
+    0x89, 0x01, 0x41, 0x8B, 0xF1, 0x48, 0x8D, 0x05, -1,   -1,   -1,   -1,
+};
+inline constexpr std::size_t kPatFakeStereoCtorVtableLeaOff = 26;
+inline constexpr std::size_t kPatFakeStereoCtorVtableRipOff = 29;
+inline constexpr std::size_t kPatFakeStereoCtorVtableInsnLen = 7;
+
+inline constexpr int kPatSlot11[] = {
+    0x48, 0x8B, 0xC4, 0x48, 0x89, 0x68, 0x10, 0x48, 0x89, 0x70, 0x18, 0x57, 0x48, 0x83,
+    0xEC, 0x70, 0x0F, 0x29, 0x70, 0xE8, 0x49, 0x8B, 0xF0, 0x48, 0x89, 0x58, 0x08, 0x0F,
+    0x28, 0xF3, 0x8B, 0xFA, 0x48, 0x8B, 0xE9, 0xE8, -1,   -1,   -1,   -1,   0x48, 0x8B,
+    0xD8, 0x48, 0x83, 0xB8, 0x10, 0x01, 0x00, 0x00, 0x00,
+};
+
+inline constexpr int kPatSlot12[] = {
+    0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0xF3, 0x0F, 0x10, 0x41,
+    0x10, 0x48, 0x8B, 0xFA, 0xF3, 0x0F, 0x59, 0x05, -1,   -1,   -1,   -1,   0x48, 0x8B,
+    0xD9, 0xE8, -1,   -1,   -1,   -1,   0xF3, 0x0F, 0x10, 0x15, -1,   -1,   -1,   -1,
+    0x33, 0xC9, 0x66, 0x0F, 0x6E, 0x4B, 0x14,
+};
 
 }  // namespace alters::facts
