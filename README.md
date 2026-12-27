@@ -6,7 +6,7 @@ Play installed single-player PC games in **true stereoscopic 3D** — two real c
 
 - **SteamOS platform, desktop app, and Game Mode plugin are live:** A stateless Rust engine (`flat3d-inject` and `flat3d-run`), an `iced` Desktop Mode companion app (`flat3d-app`, packaged as an AppImage), and a SteamOS Game Mode **Decky Loader** Quick Access Menu plugin are built and running on hardware.
 - **Live in-game 3D controls (M41, ruling 79):** Both the desktop app and the Decky QAM panel drive a live 3DS-style stereo depth slider (`0..100`) and 2D/3D toggle while a game is running, without restarting the game.
-- **Six games supported (`works-now`):** **Marvel's Spider-Man 2**, **DEATH STRANDING 2: ON THE BEACH**, **007 First Light**, **Animal Crossing: New Horizons**, **Mafia: The Old Country**, and **The Alters** are running full two-view `3840x1080` stereo, with **Alan Wake 2** and **WipEout Omega Collection** verified live on virtual Full-SBS (`3840x1080 @ 60 Hz`) awaiting physical glasses sign-off.
+- **Six games supported (`works-now`):** **Marvel's Spider-Man 2**, **DEATH STRANDING 2: ON THE BEACH**, **007 First Light**, **Animal Crossing: New Horizons**, **Mafia: The Old Country**, and **The Alters** are running full two-view `3840x1080` stereo, with **Alan Wake 2**, **WipEout Omega Collection**, **The Legend of Zelda: Tears of the Kingdom**, **System Shock**, **OCTOPATH TRAVELER II**, **Little Nightmares Enhanced Edition**, and **Garden Life: A Cozy Simulator** verified live on virtual Full-SBS (`3840x1080 @ 60 Hz`) awaiting physical glasses sign-off.
 
 ## Goals and ground rules
 
@@ -23,7 +23,7 @@ See [SPEC.md](SPEC.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/notes/DECISION
 1. **Stateless display detection (`crates/engine/`, `displays/`):** At launch (and live in the UI), the engine inspects Linux DRM connectors and EDID blocks (M35) to determine whether the Xreal One Pro glasses are disconnected, in normal `1920x1080` 2D mode, or in `3840x1080 @ 60 Hz` Full-SBS 3D mode.
 2. **Declarative recipes and per-engine stereo routes (`recipes/`, `games/`):** Each game has a versioned `.recipe` file naming its store key, stereo route, and depth range. Routes hook the cleanest true-stereo seam each engine offers (using unique masked `.text` byte patterns verified per Ruling 52, never hardcoded addresses):
    - **Engine camera and render-loop hooks** (Insomniac Engine, Decima, Remedy Northlight) that submit two off-screen or dual-viewport eye passes per frame and composite them with per-eye screen-depth UI into the game's `3840x1080` D3D12 backbuffer prior to `Present`.
-   - **Dormant engine stereo unlocking** (IO Interactive Glacier's built-in `stereo3d` VR-device seam; Unreal Engine 5's `-emulatestereo` paired with a custom `dxgi.dll` proxy supplying live game camera FOV, symmetric IPD, off-axis convergence, and D3D12 dual-viewport per-eye HUD replay).
+   - **Dormant engine stereo unlocking** (IO Interactive Glacier's built-in `stereo3d` VR-device seam; Unreal Engine 4 and Unreal Engine 5 `-emulatestereo` paired with unified `games/ue4-sbs/` and `games/ue5-sbs/` `dxgi.dll` proxies supplying live `FMinimalViewInfo.FOV`, `16:9` pillarbox-to-SBS unconstraining, symmetric IPD, off-axis convergence, and D3D11/D3D12 dual-viewport per-eye HUD replay).
    - **DirectX 11 stereo drivers / native ports** (Geo-11 / 3Dmigoto under Proton; native Vulkan Full-SBS).
    - Where an open-source VR mod exists (such as `SM2VR` / `SpidyVR`), only its stereo eye-rendering hooks are used; OpenXR swapchains, SteamVR dependencies, and head-tracked camera rotation are stripped out.
 3. **Launch wrapper and atomic change journal (`flat3d-run`):** Added once to a game's Steam launch options (`flat3d-run %command%`). On a 3D launch, `flat3d-run` stages the game's proxy DLL (`version.dll` or `dxgi.dll`) and configuration and logs every change to an atomic per-game journal so `flat3d-inject undo` or a subsequent flat launch restores the game folder byte-for-byte.
@@ -48,6 +48,12 @@ See [SPEC.md](SPEC.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/notes/DECISION
 |---|---|---|
 | **Alan Wake 2** | Remedy Northlight (DX12) | Same-frame two-view `renderWorld` Full-SBS verified on `3840x1080 @ 60 Hz` virtual-SBS at **38.7–42.2 real fps** in Cauldron Lake (**54.5 real fps** in Mind Place) at FSR Quality (`render_scale = 0.667`) + High textures; `RG_QUEUE_C_DRAIN` restores 100% of Pass-2 water puddles, sky/tree reflections, and raindrop/leaf particles, zero-swap Left-eye HUD bake, `FSR4_UPGRADE=0` guard, and live M41 control; awaiting physical glasses sign-off |
 | **WipEout Omega Collection** | Custom (`Wipeout-Universal`, Vulkan) | True native same-frame two-camera PSVR dual-eye Full-SBS (`native:wipeout-universal`, zero OpenXR, zero head-steering) verified on `3840x1080 @ 60 Hz` virtual-SBS at locked **59.7–60.0 real fps** (`1920x1080` per eye, `layers=[0,1]`) across Cockpit & Chase views, sRGB-exact `PostProcessingPass::RenderSbs`, unclipped `108°` 16:9 VR menus, and live M41 depth / 2D / SBS control; awaiting physical glasses sign-off |
+| **The Legend of Zelda: Tears of the Kingdom** | Custom (`totk-universal`, Vulkan) | True native same-frame two-camera Full-SBS (`native:totk-universal`, zero AER, zero head-steering) verified on `3840x1080 @ 60 Hz` virtual-SBS at **59.5 real fps** (`1920x1080` per eye), `100.0%` HUD heart/minimap alignment, `"comfortable"` Stereo X-Ray verdict, and live M41 depth / 2D / SBS control; awaiting physical glasses sign-off |
+| **System Shock** | Unreal Engine 4.27 (DX11 / DX12) | Unified `route: ue4-sbs` (`games/ue4-sbs/` `dxgi.dll` + `-emulatestereo`) verified on `3840x1080 @ 60 Hz` virtual-SBS at locked **60.0 real fps**, `100%` live `FMinimalViewInfo.FOV` capture (`90.0°` player + `50.83°` Citadel orbital camera with far-plane comfort clamp), `0.0 px` per-eye `16:9` HUD disparity, and live M41 control; awaiting physical glasses sign-off |
+| **OCTOPATH TRAVELER II** | Unreal Engine 4.27 (DX11) | Unified `route: ue4-sbs` (`games/ue4-sbs/` `dxgi.dll` + `-emulatestereo`) verified on `3840x1080 @ 60 Hz` virtual-SBS at **30.0–46.1 real fps**, `100%` live `40.0°/83.97°` HD-2D diorama FOV capture, automatic `bConstrainAspectRatio` `16:9` pillarbox-to-SBS unconstraining (`1920x1080` edge-to-edge per eye), `-0.0002 px` HUD disparity (`"comfortable"`), and live M41 control; awaiting physical glasses sign-off |
+| **Little Nightmares Enhanced Edition** | Unreal Engine 4.27 (DX12) | Unified `route: ue4-sbs` (`games/ue4-sbs/` `dxgi.dll` + `-emulatestereo`, custom `GEngine + 0xb08` stereo device) verified on `3840x1080 @ 60 Hz` virtual-SBS at **59.4–59.7 real fps** on D3D12, `100%` live `70.0°/90.0°` FOV capture, `0.004 px` HUD disparity (`"comfortable"`), and live M41 control; awaiting physical glasses sign-off |
+| **Garden Life: A Cozy Simulator** | Unreal Engine 5.2 (DX12) | Unified `route: ue5-sbs` (`games/ue5-sbs/` LWC `double` `dxgi.dll` + `-emulatestereo`) verified on `3840x1080 @ 60 Hz` virtual-SBS at locked **60.0 real fps** on D3D12, `100%` live `90.0°` FOV capture, `16:9` eye-aspect override + edge-to-edge `16:9` UMG canvas shift (`0.002 px` HUD disparity, `"comfortable"`), and live M41 control; awaiting physical glasses sign-off |
+| **Frostpunk 2**, **Sifu**, **SEASON: A letter to the future**, **Station to Station** | Unreal Engine 5.4 / 4.26 / 4.27 (DX11 / DX12) | Verified Ruling 52 `5/5` unique `.text` hook maps, recipes, and `ue5-sbs` / `ue4-sbs` `dxgi.dll` profiles built and Proton-attach verified; awaiting authenticated Steam session / depot completion for gameplay soak |
 | **Control Ultimate Edition** | Remedy Northlight (DX11 / DX12) | Verified hook map complete; Quiver-free `threshold` DX12 Full-SBS `version.dll` proxy compiled cleanly alongside the DX11 Geo-11 route; awaiting game library drive mount for live verification |
 
 ### Future games (post-1.0 backlog)
@@ -62,9 +68,8 @@ Planned next targets across Unreal Engine 4/5, Northlight, custom Square Enix en
   - **Final Fantasy XVI** (Square Enix custom engine / DX12)
   - **Final Fantasy XII: The Zodiac Age** (Square Enix custom engine / DX11)
   - **ACE COMBAT 7: SKIES UNKNOWN** (Unreal Engine 4 / DX11 — static `Nimbus` + `IStereoRenderingDevice` binary hook map complete; awaiting library drive mount and flight verification)
-  - **Additional PC backlog:** *Planet of Lana*, *Forza Horizon 6*, *Uncharted: Legacy of Thieves Collection*
-- **Native Universal ports (Linux native Full-SBS, same pattern as `ACNH-Universal` & `Wipeout-Universal`):**
-  - **The Legend of Zelda: Tears of the Kingdom Universal**
+  - **Additional PC backlog:** *Days Gone*, *Psychonauts 2*, *Horizon Zero Dawn Remastered*, *Dishonored 2*, *Planet of Lana*, *Forza Horizon 6*, *Uncharted: Legacy of Thieves Collection*
+- **Native Universal ports (Linux native Full-SBS, same pattern as `ACNH-Universal`, `Wipeout-Universal` & `totk-universal`):**
   - **The Legend of Zelda: Ocarina of Time Universal**
   - **inFAMOUS 1 & 2 Universal**
   - **Super Mario Galaxy 1 & 2 Universal**
@@ -76,7 +81,7 @@ Cross-compilation and Rust builds run on Linux (directly on a development host o
 - `tools/check.sh`: full CI and pre-PR gate (`--only rust|py|decky`), including formatting, Clippy, Rust tests, Python tests, Decky rollup build, and documentation consistency checks.
 - `cargo test --workspace --locked`: workspace Rust unit and integration test suite.
 - `tools/build-spidy.sh --install`: cross-compiles Spider-Man 2's `version.dll` with `clang-cl`, `lld-link`, and `xwin` and verifies zero VR runtime imports.
-- `tools/build-win.sh`: cross-compiles Windows x64 proxy DLLs and `flat3d-uevr-inject.exe` (`--ds2`, `--aw2`, `--alters`, `--mafia`, `--control`, `--007`, etc.).
+- `tools/build-win.sh`: cross-compiles Windows x64 proxy DLLs and `flat3d-uevr-inject.exe` (`--ds2`, `--aw2`, `--alters`, `--mafia`, `--ue4-sbs`, `--ue5-sbs`, `--control`, `--007`, etc.).
 - `packaging/build-appimage.sh` and `packaging/build-decky.sh`: package `dist/Flat_to_3D-x86_64.AppImage` (Desktop Mode) and `dist/flat-to-3d.zip` (Game Mode Decky plugin).
 
 ## Repository layout

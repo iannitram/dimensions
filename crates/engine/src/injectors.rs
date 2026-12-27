@@ -66,6 +66,10 @@ pub mod mafia;
 pub mod native;
 /// Marvel's Spider-Man 2 (`sm2vr-sbs`) OpenXR-free `version.dll` proxy and `sm2vr-sbs.ini` staging.
 pub mod sm2vr;
+/// Unreal Engine 4.26 / 4.27 `-emulatestereo` `dxgi.dll` proxy and `flat3d-ue4-sbs.ini` staging.
+pub mod ue4_sbs;
+/// Unreal Engine 5.2 - 5.4 `-emulatestereo` LWC `dxgi.dll` proxy and `flat3d-ue5-sbs.ini` staging.
+pub mod ue5_sbs;
 /// UEVR Unreal Engine 4/5 injector staging (`config.txt`, `PROTON_REMOTE_DEBUG_CMD`, `Z:\` DLL paths).
 pub mod uevr;
 /// UEVR community profile archive reader (Kaon layout rules) and `config.txt` key merger.
@@ -133,7 +137,7 @@ pub trait RouteHandler: Sync {
 }
 
 /// Built-in stereo route handlers registered in the engine (`uevr`, `geo11`, `aw2`, `sm2vr-sbs`,
-/// `decima`, `glacier`, `ac7-sbs`, `mafia`, `alters`, `native`).
+/// `decima`, `glacier`, `ac7-sbs`, `mafia`, `alters`, `ue4-sbs`, `ue5-sbs`, `native`).
 pub const ROUTES: &[&dyn RouteHandler] = &[
     &uevr::ROUTE,
     &geo11::ROUTE,
@@ -144,6 +148,8 @@ pub const ROUTES: &[&dyn RouteHandler] = &[
     &ac7::ROUTE,
     &mafia::ROUTE,
     &alters::ROUTE,
+    &ue4_sbs::ROUTE,
+    &ue5_sbs::ROUTE,
     &native::ROUTE,
 ];
 

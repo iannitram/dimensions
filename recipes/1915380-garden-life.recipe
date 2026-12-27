@@ -1,0 +1,29 @@
+# Garden Life: A Cozy Simulator (Steam appid 1915380, store key steam:1915380)
+#
+# Two real views per frame via UE 5.2.0 stereo emulation (`-emulatestereo -windowed
+# -ResX=3840 -ResY=1080`) + cross-compiled dxgi.dll proxy (`tools/build-win.sh --ue5-sbs --install`)
+# supplying live `FMinimalViewInfo.FOV`, `16:9` per-eye aspect override (fixing UE 5.2's `640x480`
+# default), LWC `double` IPD + asymmetric frustum convergence, and D3D12 per-eye HUD replay
+# (`docs/hooks/1915380-garden-life.md`). Marked `stereo-status: build` pending physical glasses sign-off.
+
+name: Garden Life: A Cozy Simulator
+stereo-status: build
+route: ue5-sbs
+stereo-route: build: dxgi proxy for UE5 stereo emulation + per-eye HUD, full sbs 3840x1080
+stereo-engine: unreal
+stereo-api: dx12
+stereo-mod: none
+stereo-free: yes
+stereo-safe: yes
+stereo-checked: 2026-12-27
+depth-min: 0
+depth-max: 100
+depth-default: 64
+ue5-sbs-exe-dir: GardenLife/Binaries/Win64
+ue5-sbs-rhi: auto
+ue5-sbs-ipd-mm: 64.0
+ue5-sbs-convergence-m: 2.5
+ue5-sbs-fallback-fov-deg: 80.0
+ue5-sbs-fov-from-game: yes
+ue5-sbs-hud-sbs: yes
+ue5-sbs-hud-16-9-shift: yes

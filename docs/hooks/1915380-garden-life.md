@@ -1,0 +1,21 @@
+# Garden Life: A Cozy Simulator: hook-point map
+
+Verified Ruling 52 hook-point map for **Garden Life: A Cozy Simulator** (`steam:1915380`, Unreal Engine 5.2.0, Direct3D 12). Consumed at runtime by [`games/ue5-sbs/`](../../games/ue5-sbs/README.md) (`route: ue5-sbs`). With `-emulatestereo -windowed -ResX=3840 -ResY=1080`, Unreal Engine 5.2 renders two real `1920x1080` eye views per frame (`ViewIndex = 0` left, `ViewIndex = 1` right) through `FFakeStereoRenderingDevice`; zero alternate-eye rendering (Ruling 78).
+
+| Item | Value |
+|---|---|
+| Exe | `GardenLife-Win64-Shipping.exe` (`GardenLife/Binaries/Win64`), 127,256,576 bytes |
+| SHA-256 | `646da824321c3500456eafafc7673509d0301cc4e9e6c433e235c86580c1237b` |
+| File version | `5.2.0.0` (Steam build `17090884`) |
+| PE header | TimeDateStamp `0x6790dc7c`, SizeOfImage `0x7c9f000`, CheckSum `0x07964614`; image base `0x140000000` |
+| Engine | Unreal Engine 5.2.0 (Shipping x64, LWC `double` `FRotator` / `FVector` / `FMatrix`); no PDB; no RTTI |
+
+**How found, for every row:** 2026-12-27, static analysis of the installed binary (`objdump -d -M intel` and Python PE byte scanner across the entire `.text` section `0x1000..0x5480f17`). Every masked pattern below matches **exactly once** (`count == 1`) in `.text`. `??` denotes a wildcarded RIP-relative `disp32` or `E8` `rel32` call target.
+
+| Hook | Use | RVA / offset | Pattern (`count == 1` in `.text`) | How found | Status |
+|---|---|---|---|---|---|
+| `GEngine` + `UEngine::StereoRenderingDevice` | Resolves `GEngine` (`0x754b7d0` in `.data`) and `TSharedPtr<IStereoRendering>` at `GEngine + 0xd68` (`RefController*` at `+0xd70`) | `0x43288e5` -> `GEngine` `0x754b7d0` | `48 8B 05 ?? ?? ?? ?? 4C 8B A8 68 0D 00 00 4D 85 ED 74 42 49 8B 45 00 49 8B CE 48 8B 58 58 49 8B 06 FF 90 88 01 00 00 41 B0 01 33 D2` (1) | `ULocalPlayer::GetProjectionData` (`0x4328500`) load of `GEngine` + `+0xd68` (`StereoRenderingDevice`, matching `UEngine::InitializeHMDDevice` store at `0x4780a61`) and slot 11 (`+0x58`) | verified (static + live) |
+| `FFakeStereoRenderingDevice` ctor / vtable | Resolves 20-slot vtable `0x6563148` (`.rdata`) via RIP-relative `lea rax, [rip+disp32]` at `+24` (`0x475d808`) | ctor `0x475d7f0` -> vtable `0x6563148` | `48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 56 41 57 48 83 EC 40 48 8D 05 ?? ?? ?? ?? 0F 29 74 24 30 48 89 01 48 8B D9 E8 ?? ?? ?? ?? 48 8B F8 48 8B 80 10 01 00 00 48 85 C0` (1) | Called from `UEngine::InitializeHMDDevice` (`0x47809ed`) on `-emulatestereo`; object size `0x18` (`+0x08` float FOV, `+0x0c` int32 Width `640`, `+0x10` int32 Height `480`, `+0x14` int32 NumViews `2`) | verified (static + live) |
+| Slot 8, `AdjustViewRect` (`vtbl+0x40`) | Cross-checks vtable slot 8 (`1920x1080` per-eye horizontal split for 0-based `ViewIndex` `0` and `1`) | `0x47633b0` | `48 89 5C 24 08 4C 8B 5C 24 30 8B DA 4C 8B 54 24 28 41 D1 2A 8B 41 14 99 2B C2 33 D2 D1 F8 8B C8 41 8B 03 F7 F1 41 89 03 8B C3 25 01 00 00 80` (1) | Vtable `0x6563148` slot 8 (`+0x40`); halves `SizeX` and shifts `X` by `(ViewIndex & 1) * SizeX` | verified (static + live) |
+| Slot 11, `CalculateStereoViewOffset` (`vtbl+0x58`) | Replaced in `.data` vtable copy for parallel-camera LWC `double[3]` eye offset, live `FMinimalViewInfo.FOV` (`Rotation + 0x18`), and `bConstrainAspectRatio` (`Rotation + 0x34` bit 0, `AspectRatio` at `Rotation + 0x30`) unconstrain | `0x47650f0` | `48 8B C4 48 89 68 10 48 89 70 18 57 48 83 EC 70 0F 29 70 E8 49 8B F0 48 89 58 08 0F 28 F3 8B FA 48 8B E9 E8 ?? ?? ?? ?? 48 8B D8 48 8B 80 10 01 00 00 48 85 C0` (1) | Vtable `0x6563148` slot 11 (`+0x58`); `(this, int32 ViewIndex, double* ViewRotation, float WorldToMeters, double* ViewLocation)` | verified (static + live) |
+| Slot 12, `GetStereoProjectionMatrix` (`vtbl+0x60`) | Replaced in `.data` vtable copy to override UE 5.2's `640x480` (`4:3`) default with `16:9` per-eye aspect, live camera FOV (`M[0][0]`, `M[1][1]`), and asymmetric convergence `M[2][0]` | `0x4777be0` | `48 89 5C 24 08 57 48 83 EC 20 F3 0F 10 41 08 48 8B FA F3 0F 59 05 ?? ?? ?? ?? 48 8B D9 E8 ?? ?? ?? ?? F3 0F 10 15 ?? ?? ?? ?? 33 C9 66 0F 6E 4B 0C 48 B8 00 00 00 00 00 00 F0 3F` (1) | Vtable `0x6563148` slot 12 (`+0x60`); writes 128-byte LWC `double[16]` reversed-Z infinite-far projection matrix | verified (static + live) |
