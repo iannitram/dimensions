@@ -40,6 +40,9 @@ use flat3d_inject::face::xray;
 use flat3d_inject::glasses::GlassesReport;
 use flat3d_inject::presets::{PresetStore, StereoPreset};
 use flat3d_inject::xreal_host::{probe_host_state, XrealHostCommand};
+use flat3d_inject::xreal_routing::{
+    TransitionOutcome, XrealAutoPrefs, POST_LAUNCH_ROUTE_WATCH_SECS,
+};
 use iced::widget::{button, column, container, row, scrollable, text, toggler, Space};
 use iced::{Alignment, Element, Length};
 
@@ -99,12 +102,18 @@ pub struct App {
     pub ticks: u64,
     /// Latest detected stereoscopic glasses connection/mode state.
     pub glasses: Option<GlassesState>,
+    /// Active DRM connector name reported by the last glasses scan (e.g. `card0-DP-1`).
+    pub glasses_connector: Option<String>,
     /// Detailed connector/mode description or probe error.
     pub glasses_detail: String,
-    /// `true` when `<state_dir>/runs/` records at least one live wrapped game process.
+    /// `true` when `<state_dir>/runs/` or `/proc` records at least one live game process.
     pub game_running: bool,
-    /// Active `SPEC.md` M40 reminder shown when `glasses` changed mode while `game_running`.
+    /// Active mid-game transition or mode-change notice banner.
     pub glasses_notice: Option<String>,
+    /// Optional `(store_key, pid)` eligible for a 1-click Relaunch in 3D from the notice banner.
+    pub relaunch_target: Option<(String, u32)>,
+    /// Unix timestamp until which 1 Hz ticks ensure a newly launched game window lands on Xreal.
+    pub route_watch_until: u64,
     /// When `true`, renders the UI mirrored side-by-side for reading in 3840x1080 3D mode.
     pub sbs_view: bool,
     /// When `true`, emits best-effort desktop alerts on glasses state transitions.
@@ -130,9 +139,12 @@ impl Default for App {
             now: 0,
             ticks: 0,
             glasses: None,
+            glasses_connector: None,
             glasses_detail: String::new(),
             game_running: false,
             glasses_notice: None,
+            relaunch_target: None,
+            route_watch_until: 0,
             sbs_view: false,
             notifications_enabled: true,
             focus: gamepad::FocusState::default(),
@@ -192,6 +204,21 @@ pub enum Message {
     PresetsSaved(Result<(), String>),
     /// Completion callback from loading persisted Xreal host preferences.
     HostPrefsLoaded(Result<flat3d_inject::xreal_host::XrealHostPrefs, String>),
+    /// Completion callback from loading persisted Xreal display/auto-launch preferences.
+    AutoPrefsLoaded(Result<XrealAutoPrefs, String>),
+    /// Completion callback from saving Xreal display/auto-launch preferences.
+    AutoPrefsSaved(Result<(), String>),
+    /// Completion callback from handling a live Xreal connector/mode transition.
+    TransitionDone(Result<TransitionOutcome, String>),
+    /// Completion callback from launching or relaunching a game via the app.
+    GameLaunched {
+        /// Whether the launch targeted Full-SBS 3D (`true`) or 2D standby (`false`).
+        three_d: bool,
+        /// Game title on success or formatted error string.
+        result: Result<String, String>,
+    },
+    /// User clicked the 1-click `Relaunch in 3D` button in the notice banner.
+    RelaunchIn3dPressed,
     /// Completion callback from best-effort desktop notifications or host commands.
     Noop,
 }
@@ -260,6 +287,44 @@ pub enum Effect {
     CheckFirmware,
     /// Open an external `https://` URL in the user's default browser.
     OpenUrl(String),
+    /// Load persisted Xreal display auto-routing & Full-SBS auto-launch preferences.
+    LoadAutoPrefs,
+    /// Persist Xreal display auto-routing & Full-SBS auto-launch preferences.
+    SaveAutoPrefs(XrealAutoPrefs),
+    /// Execute Ruling 80 window routing / live hot-switch / armed auto-launch on a glasses change.
+    HandleGlassesTransition {
+        /// Newly detected glasses state.
+        next: GlassesState,
+        /// DRM connector name when connected.
+        connector: Option<String>,
+        /// Current Unix epoch timestamp in seconds.
+        now: u64,
+    },
+    /// Best-effort placement of the active game window onto the connected Xreal output.
+    RouteActiveWindow {
+        /// Active glasses state.
+        glasses: GlassesState,
+        /// DRM connector name when connected.
+        connector: Option<String>,
+    },
+    /// Launch `store_key` from the app (`force_3d` when glasses are in 3D mode and switch is on).
+    LaunchGame {
+        /// Canonical store key (`steam:<id>`, `native:<slug>`, `epic:<name>`).
+        store_key: String,
+        /// Whether to force Full-SBS 3D mode on this launch.
+        force_3d: bool,
+        /// Current Unix epoch timestamp in seconds.
+        now: u64,
+    },
+    /// Gracefully stop running `pid` and relaunch `store_key` in Full-SBS 3D.
+    RelaunchIn3d {
+        /// Canonical store key (`steam:<id>`, `native:<slug>`, `epic:<name>`).
+        store_key: String,
+        /// Active root PID of the unhooked running game.
+        pid: u32,
+        /// Current Unix epoch timestamp in seconds.
+        now: u64,
+    },
 }
 
 fn select_tab_effects(app: &mut App, tab: Tab) -> Vec<Effect> {
@@ -290,17 +355,31 @@ pub fn update(app: &mut App, message: Message) -> Vec<Effect> {
         Message::Tick(now) => {
             app.now = now;
             app.ticks += 1;
+            let mut effects = vec![E::LoadGlasses];
             if app.active == Tab::Logs && !app.logs.loading {
                 app.logs.loading = true;
-                vec![E::LoadGlasses, E::LoadLogs]
-            } else {
-                vec![E::LoadGlasses]
+                effects.push(E::LoadLogs);
             }
+            if now > 0
+                && now <= app.route_watch_until
+                && app.glasses_page.auto_prefs.auto_route_display
+            {
+                if let Some(state) = app.glasses.filter(|s| *s != GlassesState::NotConnected) {
+                    effects.push(E::RouteActiveWindow {
+                        glasses: state,
+                        connector: app.glasses_connector.clone(),
+                    });
+                }
+            }
+            effects
         }
         Message::GlassesLoaded(Ok((report, running))) => {
             let previous = app.glasses;
+            let was_running = app.game_running;
             let changed = previous != Some(report.state);
+            let transitioned = previous.is_some_and(|prev| prev != report.state);
             app.glasses = Some(report.state);
+            app.glasses_connector = report.connector.clone();
             app.glasses_detail = report.detail.clone();
             app.game_running = running;
 
@@ -311,14 +390,36 @@ pub fn update(app: &mut App, message: Message) -> Vec<Effect> {
                 app.glasses_page.host.detail = probed_host.detail;
             }
 
-            if !running {
+            if !running && app.route_watch_until <= app.now {
                 app.glasses_notice = None;
-            } else if previous.is_some_and(|prev| prev != report.state) {
+                app.relaunch_target = None;
+            } else if running && transitioned {
                 app.glasses_notice =
                     Some(desktop::mid_game_mode_change_notice(report.state).to_string());
+                if report.state != GlassesState::ThreeD {
+                    app.relaunch_target = None;
+                }
             }
 
             let mut effects = Vec::new();
+            if transitioned {
+                effects.push(E::HandleGlassesTransition {
+                    next: report.state,
+                    connector: report.connector.clone(),
+                    now: app.now,
+                });
+            } else if previous.is_some()
+                && !was_running
+                && running
+                && report.state != GlassesState::NotConnected
+                && app.glasses_page.auto_prefs.auto_route_display
+            {
+                app.route_watch_until = app.now.saturating_add(POST_LAUNCH_ROUTE_WATCH_SECS);
+                effects.push(E::RouteActiveWindow {
+                    glasses: report.state,
+                    connector: report.connector.clone(),
+                });
+            }
             if changed && app.active == Tab::Games {
                 effects.push(E::LoadRows {
                     filter: app.games.filter.clone(),
@@ -341,6 +442,7 @@ pub fn update(app: &mut App, message: Message) -> Vec<Effect> {
         }
         Message::DismissGlassesNotice => {
             app.glasses_notice = None;
+            app.relaunch_target = None;
             vec![]
         }
         Message::ToggleSbsView(on) => {
@@ -449,6 +551,7 @@ pub fn update(app: &mut App, message: Message) -> Vec<Effect> {
                 glasses_page::GlassesEffect::ApplyHostCommand(cmd) => E::ApplyHostCommand(cmd),
                 glasses_page::GlassesEffect::CheckFirmware => E::CheckFirmware,
                 glasses_page::GlassesEffect::OpenUrl(url) => E::OpenUrl(url),
+                glasses_page::GlassesEffect::SaveAutoPrefs(prefs) => E::SaveAutoPrefs(prefs),
             })
             .collect(),
         Message::Xray(message) => match xray_page::update(&mut app.xray, message) {
@@ -547,10 +650,31 @@ pub fn update(app: &mut App, message: Message) -> Vec<Effect> {
                     ));
                     effects
                 }
+                Some(games_page::Action::SetArmedGame(armed)) => {
+                    app.glasses_page.auto_prefs.armed_store_key = armed;
+                    sync_armed_game_name(app);
+                    vec![E::SaveAutoPrefs(app.glasses_page.auto_prefs.clone())]
+                }
+                Some(games_page::Action::LaunchGame(store_key)) => {
+                    let switch_on = app
+                        .games
+                        .rows
+                        .iter()
+                        .find(|r| games_page::GamesState::row_store_key(r) == store_key)
+                        .is_none_or(|r| r.switch_on);
+                    let force_3d = app.glasses == Some(GlassesState::ThreeD) && switch_on;
+                    app.route_watch_until = app.now.saturating_add(POST_LAUNCH_ROUTE_WATCH_SECS);
+                    vec![E::LaunchGame {
+                        store_key,
+                        force_3d,
+                        now: app.now,
+                    }]
+                }
                 None => vec![],
             };
             if needs_clamp {
                 app.focus.clamp(app.games.rows.len());
+                sync_armed_game_name(app);
             }
             out
         }
@@ -598,8 +722,116 @@ pub fn update(app: &mut App, message: Message) -> Vec<Effect> {
             app.glasses_page.host.brightness = prefs.brightness;
             vec![]
         }
-        Message::HostPrefsLoaded(Err(_)) | Message::PresetsSaved(Ok(())) | Message::Noop => vec![],
+        Message::AutoPrefsLoaded(Ok(prefs)) => {
+            app.games.armed_store_key = prefs.armed_store_key.clone();
+            app.glasses_page.auto_prefs = prefs;
+            sync_armed_game_name(app);
+            vec![]
+        }
+        Message::AutoPrefsSaved(Err(error)) => {
+            app.games.error = Some(error);
+            vec![]
+        }
+        Message::TransitionDone(Ok(outcome)) => {
+            let mut effects = Vec::new();
+            match &outcome {
+                TransitionOutcome::NeedsRelaunchForFullSbs {
+                    store_key: Some(key),
+                    pid,
+                    ..
+                } => {
+                    app.relaunch_target = Some((key.clone(), *pid));
+                }
+                TransitionOutcome::AutoLaunchedFullSbs { .. } => {
+                    app.relaunch_target = None;
+                    app.route_watch_until = app.now.saturating_add(POST_LAUNCH_ROUTE_WATCH_SECS);
+                }
+                TransitionOutcome::HotSwitchedToFullSbs { .. }
+                | TransitionOutcome::RoutedFlatOnXreal { .. } => {
+                    app.relaunch_target = None;
+                    app.route_watch_until = app.now.saturating_add(6);
+                    if app.active == Tab::Games {
+                        effects.push(E::LoadRows {
+                            filter: app.games.filter.clone(),
+                        });
+                    }
+                }
+                TransitionOutcome::MovedToBuiltinFlat { .. } => {
+                    app.relaunch_target = None;
+                    if app.active == Tab::Games {
+                        effects.push(E::LoadRows {
+                            filter: app.games.filter.clone(),
+                        });
+                    }
+                }
+                TransitionOutcome::NeedsRelaunchForFullSbs {
+                    store_key: None, ..
+                }
+                | TransitionOutcome::NoAction => {
+                    app.relaunch_target = None;
+                }
+            }
+            if let Some(notice) = desktop::format_transition_notice(&outcome) {
+                app.glasses_notice = Some(notice);
+            }
+            if app.notifications_enabled {
+                if let Some(notif) = desktop::transition_outcome_notification(&outcome) {
+                    effects.push(E::Notify(notif));
+                }
+            }
+            effects
+        }
+        Message::GameLaunched {
+            three_d,
+            result: Ok(game_name),
+        } => {
+            let msg = desktop::format_launch_started(&game_name, three_d);
+            app.games.note = Some(msg.clone());
+            app.glasses_notice = Some(msg);
+            app.relaunch_target = None;
+            app.route_watch_until = app.now.saturating_add(POST_LAUNCH_ROUTE_WATCH_SECS);
+            vec![]
+        }
+        Message::GameLaunched {
+            result: Err(error), ..
+        } => {
+            app.games.error = Some(error);
+            vec![]
+        }
+        Message::RelaunchIn3dPressed => {
+            if let Some((store_key, pid)) = app.relaunch_target.take() {
+                app.route_watch_until = app.now.saturating_add(POST_LAUNCH_ROUTE_WATCH_SECS);
+                vec![E::RelaunchIn3d {
+                    store_key,
+                    pid,
+                    now: app.now,
+                }]
+            } else {
+                vec![]
+            }
+        }
+        Message::HostPrefsLoaded(Err(_))
+        | Message::AutoPrefsLoaded(Err(_))
+        | Message::AutoPrefsSaved(Ok(()))
+        | Message::TransitionDone(Err(_))
+        | Message::PresetsSaved(Ok(()))
+        | Message::Noop => vec![],
     }
+}
+
+fn sync_armed_game_name(app: &mut App) {
+    app.glasses_page.armed_game_name = app
+        .glasses_page
+        .auto_prefs
+        .armed_store_key
+        .as_deref()
+        .and_then(|wanted| {
+            app.games
+                .rows
+                .iter()
+                .find(|r| games_page::GamesState::row_store_key(r) == wanted)
+                .map(|r| r.name.clone())
+        });
 }
 
 /// Pure `iced` widget builder for the persistent top-of-window glasses banner and optional
@@ -615,7 +847,7 @@ pub fn view_glasses(app: &App) -> Element<'_, Message> {
         .padding([4, 10])
         .style(theme::pill_style(badge_color));
 
-    let header_line = row![
+    let mut header_line = row![
         status_pill,
         text(app.glasses_banner())
             .size(14)
@@ -625,6 +857,23 @@ pub fn view_glasses(app: &App) -> Element<'_, Message> {
     .spacing(12)
     .align_y(Alignment::Center);
 
+    if let Some(armed_name) = app.glasses_page.armed_game_name.as_deref().or(app
+        .glasses_page
+        .auto_prefs
+        .armed_store_key
+        .as_deref())
+    {
+        header_line = header_line.push(
+            container(
+                text(desktop::format_armed_pill(armed_name))
+                    .size(12)
+                    .color(theme::STATUS_READY),
+            )
+            .padding([4, 10])
+            .style(theme::pill_style(theme::STATUS_READY)),
+        );
+    }
+
     let mut banner = column![container(header_line)
         .padding([10, 14])
         .width(Length::Fill)
@@ -632,21 +881,29 @@ pub fn view_glasses(app: &App) -> Element<'_, Message> {
     .spacing(8);
 
     if let Some(notice) = &app.glasses_notice {
+        let mut notice_row = row![
+            text(notice).size(13).color(theme::STATUS_WARN),
+            Space::new().width(Length::Fill),
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center);
+        if app.relaunch_target.is_some() {
+            notice_row = notice_row.push(
+                button(text(desktop::RELAUNCH_3D_BUTTON).size(12))
+                    .style(theme::primary_button_style())
+                    .on_press(Message::RelaunchIn3dPressed),
+            );
+        }
+        notice_row = notice_row.push(
+            button(text(desktop::DISMISS_NOTICE_BUTTON).size(12))
+                .style(theme::secondary_button_style())
+                .on_press(Message::DismissGlassesNotice),
+        );
         banner = banner.push(
-            container(
-                row![
-                    text(notice).size(13).color(theme::STATUS_WARN),
-                    Space::new().width(Length::Fill),
-                    button(text(desktop::DISMISS_NOTICE_BUTTON).size(12))
-                        .style(theme::secondary_button_style())
-                        .on_press(Message::DismissGlassesNotice),
-                ]
-                .spacing(12)
-                .align_y(Alignment::Center),
-            )
-            .padding([10, 14])
-            .width(Length::Fill)
-            .style(theme::notice_banner_style),
+            container(notice_row)
+                .padding([10, 14])
+                .width(Length::Fill)
+                .style(theme::notice_banner_style),
         );
     }
     banner.into()

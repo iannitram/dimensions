@@ -23,7 +23,7 @@ use std::ffi::c_void;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, Once, OnceLock};
 
 use windows_sys::Win32::Foundation::CloseHandle;
@@ -1852,6 +1852,122 @@ unsafe fn record_present_swapchain(swapchain: *mut c_void, desc: &DxgiSwapChainD
     }
 }
 
+static LAST_WINDOW_SYNC_FRAME: AtomicU64 = AtomicU64::new(0);
+
+unsafe fn sync_aw2_window_to_live_sbs(desc: &DxgiSwapChainDesc) {
+    let hwnd = desc.output_window;
+    if hwnd.is_null() {
+        return;
+    }
+    let want_sbs = current_live_control().sbs;
+    let cur_sbs = desc.buffer_desc.width >= 3840 && desc.buffer_desc.height >= 1080;
+    if want_sbs == cur_sbs {
+        return;
+    }
+    let frame = PRESENT_FRAMES.fetch_add(1, Ordering::Relaxed);
+    let last = LAST_WINDOW_SYNC_FRAME.load(Ordering::Relaxed);
+    if last != 0 && frame < last.saturating_add(45) {
+        return;
+    }
+
+    type MonitorFromWindowFn = unsafe extern "system" fn(*mut c_void, u32) -> *mut c_void;
+    type GetMonitorInfoWFn = unsafe extern "system" fn(*mut c_void, *mut WinMonitorInfo) -> i32;
+    type SetWindowPosFn =
+        unsafe extern "system" fn(*mut c_void, *mut c_void, i32, i32, i32, i32, u32) -> i32;
+    type PostMessageWFn = unsafe extern "system" fn(*mut c_void, u32, usize, isize) -> i32;
+
+    const USER32_UTF16: &[u16] = &[
+        b'u' as u16,
+        b's' as u16,
+        b'e' as u16,
+        b'r' as u16,
+        b'3' as u16,
+        b'2' as u16,
+        b'.' as u16,
+        b'd' as u16,
+        b'l' as u16,
+        b'l' as u16,
+        0,
+    ];
+    let user32 = GetModuleHandleW(USER32_UTF16.as_ptr());
+    if user32.is_null() {
+        return;
+    }
+    let (Some(p_mon), Some(p_info), Some(p_pos), Some(p_post)) = (
+        GetProcAddress(user32, c"MonitorFromWindow".as_ptr().cast::<u8>()),
+        GetProcAddress(user32, c"GetMonitorInfoW".as_ptr().cast::<u8>()),
+        GetProcAddress(user32, c"SetWindowPos".as_ptr().cast::<u8>()),
+        GetProcAddress(user32, c"PostMessageW".as_ptr().cast::<u8>()),
+    ) else {
+        return;
+    };
+    let monitor_from_window: MonitorFromWindowFn = std::mem::transmute(p_mon);
+    let get_monitor_info_w: GetMonitorInfoWFn = std::mem::transmute(p_info);
+    let set_window_pos: SetWindowPosFn = std::mem::transmute(p_pos);
+    let post_message_w: PostMessageWFn = std::mem::transmute(p_post);
+
+    const MONITOR_DEFAULTTONEAREST: u32 = 2;
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
+    const WM_SIZE: u32 = 0x0005;
+
+    let hmon = monitor_from_window(hwnd, MONITOR_DEFAULTTONEAREST);
+    if hmon.is_null() {
+        return;
+    }
+    let mut mi = WinMonitorInfo {
+        cb_size: std::mem::size_of::<WinMonitorInfo>() as u32,
+        rc_monitor: WinRect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        },
+        rc_work: WinRect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        },
+        dw_flags: 0,
+    };
+    if get_monitor_info_w(hmon, &mut mi) == 0 {
+        return;
+    }
+    let mon_w = mi.rc_monitor.right.saturating_sub(mi.rc_monitor.left);
+    let mon_h = mi.rc_monitor.bottom.saturating_sub(mi.rc_monitor.top);
+    let (target_w, target_h) = if want_sbs {
+        if mon_w < 3840 || mon_h < 1080 {
+            return;
+        }
+        (3840, 1080)
+    } else if mon_w > 0 && mon_w < 3840 && mon_h > 0 {
+        (mon_w, mon_h)
+    } else {
+        (1920, 1080)
+    };
+
+    LAST_WINDOW_SYNC_FRAME.store(frame, Ordering::Relaxed);
+    let _ = set_window_pos(
+        hwnd,
+        ptr::null_mut(),
+        mi.rc_monitor.left,
+        mi.rc_monitor.top,
+        target_w,
+        target_h,
+        SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+    );
+    let lparam = ((target_h as usize & 0xFFFF) << 16 | (target_w as usize & 0xFFFF)) as isize;
+    let _ = post_message_w(hwnd, WM_SIZE, 0, lparam);
+    log_line(&format!(
+        "flat3d-aw2-proxy: live mode resize {}x{} -> {}x{} (want_sbs={})",
+        desc.buffer_desc.width, desc.buffer_desc.height, target_w, target_h, want_sbs
+    ));
+}
+
+static PRESENT_FRAMES: AtomicU64 = AtomicU64::new(0);
+
 unsafe extern "C" fn detour_device_present(
     this: *mut c_void,
     arg1: u64,
@@ -1862,6 +1978,9 @@ unsafe extern "C" fn detour_device_present(
     poll_live_control();
 
     let sc_info = query_swapchain_from_device_util(this);
+    if let Some((_, ref desc)) = sc_info {
+        sync_aw2_window_to_live_sbs(desc);
+    }
 
     if let Some(lock) = STEREO_STATE.get() {
         if let Ok(mut sm) = lock.lock() {

@@ -67,6 +67,7 @@ pub mod testing;
 pub mod undo;
 pub mod wrapper;
 pub mod xreal_host;
+pub mod xreal_routing;
 
 pub use face::{collection, logs, rows};
 

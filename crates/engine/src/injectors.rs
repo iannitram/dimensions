@@ -134,6 +134,34 @@ pub trait RouteHandler: Sync {
             self.id()
         ))
     }
+
+    /// Returns a 2D-standby [`RouteEnv`] when this route's in-process stereo proxy can start flat
+    /// at `1920x1080` (`stereo_3d = false, sbs = false`) and hot-switch live to `3840x1080`
+    /// Full-SBS when Xreal glasses switch to `3d` mode (ruling 80).
+    fn standby_env(&self, _three_d_env: &RouteEnv) -> Option<RouteEnv> {
+        None
+    }
+}
+
+/// Converts a 3D [`RouteEnv`] into a `1920x1080` 2D-standby [`RouteEnv`] by rewriting any
+/// `-ResX=3840` startup flag to `-ResX=1920` while keeping DLL overrides and `-emulatestereo`.
+pub fn standby_1080p_env(three_d_env: &RouteEnv) -> RouteEnv {
+    let args = three_d_env
+        .args
+        .iter()
+        .map(|arg| {
+            if arg == "-ResX=3840" {
+                "-ResX=1920".to_string()
+            } else {
+                arg.clone()
+            }
+        })
+        .collect();
+    RouteEnv {
+        env: three_d_env.env.clone(),
+        unset: three_d_env.unset.clone(),
+        args,
+    }
 }
 
 /// Built-in stereo route handlers registered in the engine (`uevr`, `geo11`, `aw2`, `sm2vr-sbs`,

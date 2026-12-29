@@ -1331,6 +1331,21 @@ void ensure_borderless_sbs_window(HWND hwnd) noexcept {
     }
     int mon_w = mi.rcMonitor.right - mi.rcMonitor.left;
     int mon_h = mi.rcMonitor.bottom - mi.rcMonitor.top;
+    if (!sm2sbs::live::sbs_wanted()) {
+        int flat_w = is_sbs_monitor_dims(mon_w, mon_h) ? static_cast<int>(g_cfg.eye_width) : mon_w;
+        int flat_h = is_sbs_monitor_dims(mon_w, mon_h) ? static_cast<int>(g_cfg.eye_height) : mon_h;
+        if (flat_w <= 0 || flat_h <= 0) return;
+        RECT cr{};
+        GetClientRect(hwnd, &cr);
+        if ((cr.right - cr.left) == flat_w && (cr.bottom - cr.top) == flat_h) {
+            return;
+        }
+        SetWindowPos(hwnd, nullptr, mi.rcMonitor.left, mi.rcMonitor.top, flat_w, flat_h,
+                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        PostMessageW(hwnd, WM_SIZE, SIZE_RESTORED,
+                     MAKELPARAM(static_cast<WORD>(flat_w), static_cast<WORD>(flat_h)));
+        return;
+    }
     if (!is_sbs_monitor_dims(mon_w, mon_h)) {
         // The game keeps the display it last ran on (its "Displaying on monitor" setting), so a
         // run made while the glasses were off puts the next run on the laptop panel. Move the
@@ -1390,13 +1405,16 @@ LRESULT CALLBACK sbs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) noexcept
             lp = MAKELPARAM(static_cast<WORD>(g_cfg.eye_width), static_cast<WORD>(g_cfg.eye_height));
         }
     } else if (msg >= WM_MOUSEMOVE && msg <= WM_MBUTTONDBLCLK) {
-        const int eye_w = static_cast<int>(g_cfg.eye_width);
-        const int sbs_w = static_cast<int>(g_cfg.sbs_width);
-        const int x = static_cast<short>(LOWORD(lp));
-        const int y = static_cast<short>(HIWORD(lp));
-        if (eye_w > 0 && sbs_w > eye_w && x >= 0) {
-            const int remapped_x = static_cast<int>((static_cast<int64_t>(x % eye_w) * sbs_w) / eye_w);
-            lp = MAKELPARAM(remapped_x, y);
+        if (g_bb_full_sbs.load(std::memory_order_relaxed)) {
+            const int eye_w = static_cast<int>(g_cfg.eye_width);
+            const int sbs_w = static_cast<int>(g_cfg.sbs_width);
+            const int x = static_cast<short>(LOWORD(lp));
+            const int y = static_cast<short>(HIWORD(lp));
+            if (eye_w > 0 && sbs_w > eye_w && x >= 0) {
+                const int remapped_x =
+                    static_cast<int>((static_cast<int64_t>(x % eye_w) * sbs_w) / eye_w);
+                lp = MAKELPARAM(remapped_x, y);
+            }
         }
     }
     return CallWindowProcW(g_prev_wndproc, hwnd, msg, wp, lp);
@@ -2034,7 +2052,11 @@ HRESULT STDMETHODCALLTYPE hk_present(IDXGISwapChain* swap, UINT sync_interval, U
     } scope{(t_in_present = true, t_in_present)};
 
     attach_window_spoof(swap);
+    const bool prev_sbs = sm2sbs::live::sbs_wanted();
     sm2sbs::live::poll();
+    if (sm2sbs::live::sbs_wanted() != prev_sbs && g_hwnd && g_msg_widen) {
+        PostMessageW(g_hwnd, g_msg_widen, 0, 0);
+    }
 
     const bool toggle_down = (GetAsyncKeyState(VK_F8) < 0) || is_gamepad_2d_combo_down();
     const bool prev_toggle = g_prev_toggle_down.exchange(toggle_down, std::memory_order_relaxed);

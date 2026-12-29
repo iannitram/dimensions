@@ -205,6 +205,104 @@ pub const HOST_TELEMETRY_WEARING: &str = "Worn";
 /// Telemetry pill shown when proximity sensor reports the glasses are on the desk.
 pub const HOST_TELEMETRY_DESK: &str = "On desk";
 
+/// Section heading for Xreal display routing and Full-SBS auto-launch controls (ruling 80).
+pub const XREAL_AUTOMATION_HEADING: &str = "Xreal Display & Mode Automation";
+/// Toggle label for automatically routing running game windows onto the Xreal connector.
+pub const XREAL_AUTO_ROUTE_LABEL: &str = "Move running games to Xreal automatically";
+/// Toggle label for automatically launching the armed game when Xreals switch to Full-SBS (`3d`).
+pub const XREAL_AUTO_LAUNCH_LABEL: &str = "Auto-launch armed game on Full-SBS switch";
+/// Helper note shown on the **Glasses** tab when no game is armed for Full-SBS auto-launch yet.
+pub const XREAL_NO_ARMED_GAME_HINT: &str =
+    "Arm a game in the Games tab to auto-launch when the glasses switch to Full-SBS.";
+/// Per-game card button label launching a game from the **Games** tab.
+pub const LAUNCH_GAME_BUTTON: &str = "Launch";
+/// Per-game card button label arming a game to auto-launch when Xreals switch to Full-SBS.
+pub const ARM_SBS_BUTTON: &str = "Arm for SBS";
+/// Per-game card button label shown when that game is currently armed for Full-SBS auto-launch.
+pub const ARMED_SBS_BUTTON: &str = "Armed for SBS";
+/// Banner action button label offering a 1-click relaunch in Full-SBS 3D for an unhooked game.
+pub const RELAUNCH_3D_BUTTON: &str = "Relaunch in 3D";
+
+/// Formats the status line naming the game currently armed for Full-SBS auto-launch.
+pub fn format_armed_game_status(game_name: &str) -> String {
+    format!("Armed for Full-SBS auto-launch: {game_name}")
+}
+
+/// Formats the compact header-bar pill showing which game is armed for Full-SBS auto-launch.
+pub fn format_armed_pill(game_name: &str) -> String {
+    format!("Armed: {game_name}")
+}
+
+/// Formats the confirmation note shown after launching or relaunching a game from the app.
+pub fn format_launch_started(game_name: &str, three_d: bool) -> String {
+    if three_d {
+        format!("Launching {game_name} in Full-SBS 3D (3840x1080)…")
+    } else {
+        format!("Launching {game_name} in flat 2D standby (ready for live Full-SBS switch)…")
+    }
+}
+
+/// Formats the Desktop Mode banner notice corresponding to a live [`crate::xreal_routing::TransitionOutcome`].
+pub fn format_transition_notice(
+    outcome: &crate::xreal_routing::TransitionOutcome,
+) -> Option<String> {
+    use crate::xreal_routing::TransitionOutcome as O;
+    match outcome {
+        O::NoAction => None,
+        O::RoutedFlatOnXreal {
+            game_name,
+            output_name,
+            hot_switched,
+        } => Some(if *hot_switched {
+            format!(
+                "Switched {game_name} to flat 1920x1080 on Xreal ({output_name}) without restarting."
+            )
+        } else {
+            format!("Moved {game_name} onto Xreal ({output_name}) in flat 1920x1080 mode.")
+        }),
+        O::HotSwitchedToFullSbs {
+            game_name,
+            output_name,
+            ..
+        } => Some(format!(
+            "Switched {game_name} live into Full-SBS 3D (3840x1080) on Xreal ({output_name})."
+        )),
+        O::NeedsRelaunchForFullSbs { game_name, .. } => Some(format!(
+            "{game_name} was started without a standby stereo hook. Click Relaunch in 3D to restart in Full-SBS."
+        )),
+        O::AutoLaunchedFullSbs { game_name, .. } => Some(format!(
+            "Xreal switched to Full-SBS — launching {game_name} in Full-SBS 3D (3840x1080)."
+        )),
+        O::MovedToBuiltinFlat {
+            game_name,
+            output_name,
+            hot_switched,
+        } => Some(if *hot_switched {
+            format!(
+                "Xreal unplugged — switched {game_name} to flat mode on {output_name} without closing it."
+            )
+        } else {
+            format!("Xreal unplugged — moved {game_name} back to {output_name}.")
+        }),
+    }
+}
+
+/// Builds a [`DesktopNotification`] summarizing a non-trivial [`crate::xreal_routing::TransitionOutcome`].
+pub fn transition_outcome_notification(
+    outcome: &crate::xreal_routing::TransitionOutcome,
+) -> Option<DesktopNotification> {
+    let body = format_transition_notice(outcome)?;
+    let urgent = matches!(
+        outcome,
+        crate::xreal_routing::TransitionOutcome::NeedsRelaunchForFullSbs { .. }
+    );
+    Some(DesktopNotification {
+        summary: WINDOW_TITLE.to_string(),
+        body,
+        urgent,
+    })
+}
+
 /// Single step in the **Setup** tab's guided Quick Start Checklist.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OnboardingStep {

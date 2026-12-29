@@ -24,6 +24,7 @@ fn boot() -> (App, Task<Message>) {
         Task::batch([
             run_effect(Effect::LoadGlasses),
             run_effect(Effect::LoadHostPrefs),
+            run_effect(Effect::LoadAutoPrefs),
             run_effect(Effect::LoadPresets),
             run_effect(Effect::CheckFirmware),
             run_effect(Effect::LoadRows {

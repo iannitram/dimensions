@@ -326,6 +326,19 @@ void PollLiveControl() {
     }
 }
 
+// ---- Slot 1: IsStereoEnabled (+0x08) --------------------------------------------------------
+
+bool HookIsStereoEnabled(const void* /*self*/) {
+    if (g_req_bypass.load(std::memory_order_relaxed)) return true;
+    if (!g_req_live_sbs.load(std::memory_order_relaxed)) return false;
+    std::uint32_t sc_w = 0, sc_h = 0;
+    GetSwapchainSize(&sc_w, &sc_h);
+    if (sc_w > 0 && sc_h > 0 && !math::IsFullSbsSwapchain(sc_w, sc_h)) {
+        return false;
+    }
+    return true;
+}
+
 // ---- Slot 11: CalculateStereoViewOffset (+0x58) ----------------------------------------------
 
 void HookCalculateStereoViewOffset(void* self, std::int32_t view_index, double* view_rotation,
@@ -526,6 +539,11 @@ bool CheckVtableAndBuildCopy(const std::uintptr_t* vtable) {
     g_orig_proj = reinterpret_cast<GetProjFn>(s12);
     g_vtable_block[0] = vtable[-1];
     std::memcpy(&g_vtable_block[1], vtable, count * sizeof(void*));
+    const std::uintptr_t s1 = vtable[1];
+    if (g_text.Contains(s1, 3) &&
+        std::memcmp(reinterpret_cast<const void*>(s1), "\xB0\x01\xC3", 3) == 0) {
+        g_vtable_block[1 + 1] = reinterpret_cast<std::uintptr_t>(&HookIsStereoEnabled);
+    }
     g_vtable_block[1 + f::kSlotCalculateStereoViewOffset] =
         reinterpret_cast<std::uintptr_t>(&HookCalculateStereoViewOffset);
     g_vtable_block[1 + f::kSlotGetStereoProjectionMatrix] =
@@ -630,6 +648,9 @@ void TryPatchStereoDevice() {
         !g_takeover_enabled.load(std::memory_order_acquire) || g_profile == nullptr) {
         return;
     }
+    PollLiveControl();
+    SetStereoActive(!g_req_bypass.load(std::memory_order_relaxed) &&
+                    g_req_live_sbs.load(std::memory_order_relaxed) && IsFullSbsSwapchainActive());
     void* engine = LoadPtr(g_base + g_rvas.g_engine);
     if (engine == nullptr) return;
 
@@ -675,6 +696,10 @@ void TryPatchStereoDevice() {
         }
     }
     ReleaseSRWLockExclusive(&g_patch_lock);
+}
+
+bool IsLiveSbsWanted() {
+    return g_req_live_sbs.load(std::memory_order_relaxed);
 }
 
 void RunStereoWorker(const Config& config) {

@@ -116,6 +116,10 @@ impl RouteHandler for Sm2vrSbsRoute {
         let dll_source = ctx.paths.data.join(DLL_REL_PATH);
         apply_in(appid, &ctx.game.install_dir, &dll_source, ctx.settings)
     }
+
+    fn standby_env(&self, three_d_env: &RouteEnv) -> Option<RouteEnv> {
+        Some(crate::injectors::standby_1080p_env(three_d_env))
+    }
 }
 
 /// Parse and validate `sm2-*` [`RouteSettings`] into [`Sm2Settings`].

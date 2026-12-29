@@ -24,4 +24,7 @@ float effective_ipd_metres() noexcept;
 /** @brief True when the live control record asks for 2D (`stereo-3d=0` or `sbs=0`). */
 bool force_2d() noexcept;
 
+/** @brief True when the live control record requests Full-SBS output (`sbs=1`). */
+bool sbs_wanted() noexcept;
+
 } // namespace sm2sbs::live

@@ -9,6 +9,7 @@ use flat3d_inject::xreal_host::{
     apply_host_command, FirmwareInfo, XrealDisplayMode, XrealHostCommand, XrealHostState,
     XREAL_OTA_URL,
 };
+use flat3d_inject::xreal_routing::XrealAutoPrefs;
 
 /// Maximum brightness percentage accepted by Xreal host controls.
 const MAX_BRIGHTNESS: u8 = 100;
@@ -30,6 +31,10 @@ pub struct GlassesPageState {
     pub firmware: FirmwareInfo,
     /// `true` while an asynchronous firmware probe is in flight.
     pub firmware_loading: bool,
+    /// Persisted Xreal display auto-routing and Full-SBS auto-launch preferences (ruling 80).
+    pub auto_prefs: XrealAutoPrefs,
+    /// Human-readable title of the currently armed game, if any.
+    pub armed_game_name: Option<String>,
 }
 
 impl Default for GlassesPageState {
@@ -45,6 +50,8 @@ impl Default for GlassesPageState {
                 ..FirmwareInfo::default()
             },
             firmware_loading: false,
+            auto_prefs: XrealAutoPrefs::default(),
+            armed_game_name: None,
         }
     }
 }
@@ -82,6 +89,10 @@ pub enum GlassesMessage {
     FirmwareLoaded(FirmwareInfo),
     /// User clicked the red outdated-firmware alert to open the official download page.
     OpenFirmwareDownload,
+    /// User toggled automatic game-window routing onto the Xreal connector.
+    ToggleAutoRouteDisplay(bool),
+    /// User toggled automatic Full-SBS launch of the armed game from idle.
+    ToggleAutoLaunchOnSbs(bool),
 }
 
 /// Declarative side-effect emitted by [`update`] when a host command must be sent to the engine.
@@ -93,6 +104,8 @@ pub enum GlassesEffect {
     CheckFirmware,
     /// Open an external `https://` URL in the user's browser.
     OpenUrl(String),
+    /// Persist updated [`XrealAutoPrefs`] to `<config>/xreal-auto.json`.
+    SaveAutoPrefs(XrealAutoPrefs),
 }
 
 /// Pure reducer applying one [`GlassesMessage`] to [`GlassesPageState`].
@@ -187,6 +200,14 @@ pub fn update(state: &mut GlassesPageState, msg: GlassesMessage) -> Vec<GlassesE
                 state.firmware.download_url.clone()
             };
             vec![GlassesEffect::OpenUrl(url)]
+        }
+        GlassesMessage::ToggleAutoRouteDisplay(on) => {
+            state.auto_prefs.auto_route_display = on;
+            vec![GlassesEffect::SaveAutoPrefs(state.auto_prefs.clone())]
+        }
+        GlassesMessage::ToggleAutoLaunchOnSbs(on) => {
+            state.auto_prefs.auto_launch_on_sbs = on;
+            vec![GlassesEffect::SaveAutoPrefs(state.auto_prefs.clone())]
         }
     }
 }

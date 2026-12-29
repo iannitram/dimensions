@@ -559,12 +559,111 @@ void STDMETHODCALLTYPE HookedDrawIndexedInstanced(
     g_orig_draw_indexed(cl, idx, inst, start_idx, base_vtx, start_inst);
 }
 
+std::atomic<std::uint64_t> g_last_resize_frame{0};
+
+BOOL CALLBACK FindSbsMonitorCb(HMONITOR mon, HDC, LPRECT, LPARAM out_rect) {
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (GetMonitorInfoW(mon, &mi)) {
+        const LONG w = mi.rcMonitor.right - mi.rcMonitor.left;
+        const LONG h = mi.rcMonitor.bottom - mi.rcMonitor.top;
+        if (w > 0 && h > 0 &&
+            math::IsFullSbsSwapchain(static_cast<std::uint32_t>(w),
+                                     static_cast<std::uint32_t>(h))) {
+            *reinterpret_cast<RECT*>(out_rect) = mi.rcMonitor;
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+void SyncWindowToLiveSbs(IDXGISwapChain* sc) {
+    if (!sc) return;
+    DXGI_SWAP_CHAIN_DESC desc{};
+    if (FAILED(sc->GetDesc(&desc)) || !desc.OutputWindow || !IsWindow(desc.OutputWindow)) {
+        return;
+    }
+    HWND hwnd = desc.OutputWindow;
+    const std::uint32_t cur_w = g_width.load(std::memory_order_relaxed);
+    const std::uint32_t cur_h = g_height.load(std::memory_order_relaxed);
+    if (cur_w == 0 || cur_h == 0) return;
+
+    const bool want_sbs = IsLiveSbsWanted();
+    const bool cur_sbs = math::IsFullSbsSwapchain(cur_w, cur_h);
+    if (want_sbs == cur_sbs) return;
+
+    const std::uint64_t frame = g_real_presents.load(std::memory_order_relaxed);
+    const std::uint64_t prev = g_last_resize_frame.load(std::memory_order_relaxed);
+    if (prev != 0 && frame < prev + 45) return;
+
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi)) return;
+    LONG mon_x = mi.rcMonitor.left;
+    LONG mon_y = mi.rcMonitor.top;
+    LONG mon_w = mi.rcMonitor.right - mi.rcMonitor.left;
+    LONG mon_h = mi.rcMonitor.bottom - mi.rcMonitor.top;
+
+    int target_w = 0;
+    int target_h = 0;
+    if (want_sbs) {
+        if (!(mon_w > 0 && mon_h > 0 &&
+              math::IsFullSbsSwapchain(static_cast<std::uint32_t>(mon_w),
+                                       static_cast<std::uint32_t>(mon_h)))) {
+            RECT sbs{};
+            EnumDisplayMonitors(nullptr, nullptr, &FindSbsMonitorCb,
+                                reinterpret_cast<LPARAM>(&sbs));
+            const LONG sw = sbs.right - sbs.left;
+            const LONG sh = sbs.bottom - sbs.top;
+            if (sw <= 0 || sh <= 0 ||
+                !math::IsFullSbsSwapchain(static_cast<std::uint32_t>(sw),
+                                         static_cast<std::uint32_t>(sh))) {
+                return;
+            }
+            mon_x = sbs.left;
+            mon_y = sbs.top;
+            mon_w = sw;
+            mon_h = sh;
+        }
+        target_w = static_cast<int>(mon_w);
+        target_h = static_cast<int>(mon_h);
+    } else {
+        if (mon_w > 0 && mon_h > 0 &&
+            !math::IsFullSbsSwapchain(static_cast<std::uint32_t>(mon_w),
+                                      static_cast<std::uint32_t>(mon_h))) {
+            target_w = static_cast<int>(mon_w);
+            target_h = static_cast<int>(mon_h);
+        } else {
+            target_w = 1920;
+            target_h = 1080;
+        }
+    }
+
+    g_last_resize_frame.store(frame, std::memory_order_relaxed);
+    LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    if ((style & (WS_CAPTION | WS_THICKFRAME)) != 0) {
+        style = (style & ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) |
+                static_cast<LONG_PTR>(WS_POPUP);
+        SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+    }
+    SetWindowPos(hwnd, nullptr, mon_x, mon_y, target_w, target_h,
+                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    PostMessageW(hwnd, WM_SIZE, SIZE_RESTORED,
+                 MAKELPARAM(static_cast<WORD>(target_w), static_cast<WORD>(target_h)));
+    if (g_log) {
+        g_log("window: live mode resize %ux%u -> %dx%d at (%ld,%ld) (want_sbs=%d)", cur_w, cur_h,
+              target_w, target_h, mon_x, mon_y, want_sbs ? 1 : 0);
+    }
+}
+
 HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* sc, UINT sync, UINT flags) {
     // B10: Never count DXGI_PRESENT_TEST probes as real frames.
     if ((flags & DXGI_PRESENT_TEST) != 0) {
         g_test_presents.fetch_add(1, std::memory_order_relaxed);
         return g_orig_present(sc, sync, flags);
     }
+
+    SyncWindowToLiveSbs(sc);
 
     const HRESULT hr = g_orig_present(sc, sync, flags);
     if (FAILED(hr)) return hr;

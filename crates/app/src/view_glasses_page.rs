@@ -34,7 +34,7 @@ pub fn view_cards<'a>(
     glasses: Option<GlassesState>,
     glasses_detail: &'a str,
 ) -> Element<'a, GlassesMessage> {
-    let profile_card = view_profile_card(glasses, glasses_detail);
+    let profile_card = view_profile_card(state, glasses, glasses_detail);
     let firmware_card = view_firmware_card(state);
     let calibration_card = view_calibration_card(state);
     let host_card = view_host_card(state);
@@ -57,6 +57,7 @@ pub fn view<'a>(
 }
 
 fn view_profile_card<'a>(
+    state: &'a GlassesPageState,
     glasses: Option<GlassesState>,
     glasses_detail: &'a str,
 ) -> Element<'a, GlassesMessage> {
@@ -95,6 +96,32 @@ fn view_profile_card<'a>(
     if !detail_line.is_empty() {
         content = content.push(text(detail_line).size(14).color(theme::TEXT_MUTED));
     }
+
+    let armed_line = match state
+        .armed_game_name
+        .as_deref()
+        .or(state.auto_prefs.armed_store_key.as_deref())
+    {
+        Some(name) => desktop::format_armed_game_status(name),
+        None => desktop::XREAL_NO_ARMED_GAME_HINT.to_string(),
+    };
+    content = content
+        .push(
+            text(desktop::XREAL_AUTOMATION_HEADING)
+                .size(15)
+                .color(theme::TEXT_PRIMARY),
+        )
+        .push(
+            toggler(state.auto_prefs.auto_route_display)
+                .label(desktop::XREAL_AUTO_ROUTE_LABEL)
+                .on_toggle(GlassesMessage::ToggleAutoRouteDisplay),
+        )
+        .push(
+            toggler(state.auto_prefs.auto_launch_on_sbs)
+                .label(desktop::XREAL_AUTO_LAUNCH_LABEL)
+                .on_toggle(GlassesMessage::ToggleAutoLaunchOnSbs),
+        )
+        .push(text(armed_line).size(13).color(theme::TEXT_MUTED));
 
     container(content)
         .padding(16)

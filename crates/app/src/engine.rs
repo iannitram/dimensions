@@ -18,7 +18,9 @@ use flat3d_inject::xreal_host::{
     save_host_prefs, FirmwareInfo, XrealControlClient, XrealHostCommand, XrealHostPrefs,
     DEFAULT_CONTROL_TIMEOUT,
 };
-use flat3d_inject::{catalog, cli, exec, glasses, live_control, rows, steam, switches, sys, undo};
+use flat3d_inject::{
+    catalog, cli, exec, glasses, live_control, rows, steam, switches, sys, undo, xreal_routing,
+};
 use std::future::Future;
 use std::io::Read;
 use std::time::{Duration, Instant};
@@ -141,8 +143,16 @@ fn gamepad_stream() -> impl iced::futures::Stream<Item = gamepad::NavAction> {
 
 fn load_glasses(p: &EnginePaths) -> Result<(GlassesReport, bool), String> {
     let report = glasses::detect_in_paths(p).map_err(|e| desktop::format_io_error(&e))?;
-    let running = desktop::active_game_running(p);
+    let running = desktop::active_game_running(p) || xreal_routing::detect_active_run(p).is_some();
     Ok((report, running))
+}
+
+fn load_or_init_auto_prefs(p: &EnginePaths) -> Result<xreal_routing::XrealAutoPrefs, String> {
+    let prefs = xreal_routing::load_auto_prefs(p);
+    if !xreal_routing::auto_prefs_path(p).exists() {
+        let _ = xreal_routing::save_auto_prefs(p, &prefs);
+    }
+    Ok(prefs)
 }
 
 fn load_rows(p: &EnginePaths, filter: &str) -> Result<Vec<GameRow>, String> {
@@ -333,6 +343,69 @@ pub fn perform_at(p: &EnginePaths, effect: Effect) -> Message {
             desktop::open_external_url(&mut runner, &url);
             Message::Noop
         }
+        Effect::LoadAutoPrefs => Message::AutoPrefsLoaded(load_or_init_auto_prefs(p)),
+        Effect::SaveAutoPrefs(prefs) => {
+            Message::AutoPrefsSaved(xreal_routing::save_auto_prefs(p, &prefs))
+        }
+        Effect::HandleGlassesTransition {
+            next,
+            connector,
+            now,
+        } => {
+            let mut runner = exec::SystemRunner;
+            let outcome = xreal_routing::handle_glasses_transition(
+                p,
+                &mut runner,
+                next,
+                connector.as_deref(),
+                now,
+            );
+            Message::TransitionDone(Ok(outcome))
+        }
+        Effect::RouteActiveWindow { glasses, connector } => {
+            let mut runner = exec::SystemRunner;
+            let active = xreal_routing::detect_active_run(p);
+            let _ = xreal_routing::route_window_to_display(
+                p,
+                &mut runner,
+                glasses,
+                connector.as_deref(),
+                active.as_ref(),
+            );
+            Message::Noop
+        }
+        Effect::LaunchGame {
+            store_key,
+            force_3d,
+            now,
+        } => {
+            let mut runner = exec::SystemRunner;
+            let result = match xreal_routing::parse_store_key(&store_key) {
+                Some(key) => {
+                    xreal_routing::launch_game_in_mode(p, &mut runner, &key, force_3d, now)
+                }
+                None => Err(store_key),
+            };
+            Message::GameLaunched {
+                three_d: force_3d,
+                result,
+            }
+        }
+        Effect::RelaunchIn3d {
+            store_key,
+            pid,
+            now,
+        } => {
+            let mut runner = exec::SystemRunner;
+            let result = match xreal_routing::parse_store_key(&store_key) {
+                Some(key) => xreal_routing::relaunch_in_3d(p, &mut runner, &key, pid, now),
+                None => Err(store_key),
+            };
+            Message::GameLaunched {
+                three_d: true,
+                result,
+            }
+        }
         Effect::Copy(_) => Message::Noop,
     }
 }
@@ -362,9 +435,22 @@ fn error_message(effect: &Effect, text: String) -> Message {
         Effect::CheckFirmware => Message::Glasses(
             crate::glasses_page::GlassesMessage::FirmwareLoaded(FirmwareInfo::default()),
         ),
-        Effect::ApplyHostCommand(_) | Effect::OpenUrl(_) | Effect::Notify(_) | Effect::Copy(_) => {
-            Message::Noop
-        }
+        Effect::LoadAutoPrefs => Message::AutoPrefsLoaded(Err(text)),
+        Effect::SaveAutoPrefs(_) => Message::AutoPrefsSaved(Err(text)),
+        Effect::HandleGlassesTransition { .. } => Message::TransitionDone(Err(text)),
+        Effect::LaunchGame { force_3d, .. } => Message::GameLaunched {
+            three_d: *force_3d,
+            result: Err(text),
+        },
+        Effect::RelaunchIn3d { .. } => Message::GameLaunched {
+            three_d: true,
+            result: Err(text),
+        },
+        Effect::RouteActiveWindow { .. }
+        | Effect::ApplyHostCommand(_)
+        | Effect::OpenUrl(_)
+        | Effect::Notify(_)
+        | Effect::Copy(_) => Message::Noop,
     }
 }
 

@@ -198,6 +198,10 @@ impl RouteHandler for AltersRoute {
         )?;
         Ok((journal, alters_route_env()))
     }
+
+    fn standby_env(&self, three_d_env: &RouteEnv) -> Option<RouteEnv> {
+        Some(crate::injectors::standby_1080p_env(three_d_env))
+    }
 }
 
 /// Constructs the launch-time [`RouteEnv`] for *The Alters* under Proton: prefers the local

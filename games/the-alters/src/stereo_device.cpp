@@ -499,6 +499,17 @@ double* HookGetStereoProjectionMatrix(void* self, double* out_matrix, int view_i
 
 // ---- patch -----------------------------------------------------------------------------------
 
+bool HookIsStereoEnabled(const void* /*self*/) {
+    if (g_req_bypass.load(std::memory_order_relaxed)) return true;
+    if (!g_req_live_sbs.load(std::memory_order_relaxed)) return false;
+    std::uint32_t sc_w = 0, sc_h = 0;
+    GetSwapchainSize(&sc_w, &sc_h);
+    if (sc_w > 0 && sc_h > 0 && !math::IsFullSbsSwapchain(sc_w, sc_h)) {
+        return false;
+    }
+    return true;
+}
+
 bool CheckVtableAndBuildCopy(const std::uintptr_t* vtable) {
     const auto vt = reinterpret_cast<std::uintptr_t>(vtable);
     if (Rva(vtable) != g_rvas.fake_vtable) {
@@ -557,6 +568,11 @@ bool CheckVtableAndBuildCopy(const std::uintptr_t* vtable) {
     g_orig_proj = reinterpret_cast<GetProjFn>(s12);
     g_vtable_block[0] = vtable[-1];
     std::memcpy(&g_vtable_block[1], vtable, count * sizeof(void*));
+    const std::uintptr_t s1 = vtable[1];
+    if (g_text.Contains(s1, 3) &&
+        std::memcmp(reinterpret_cast<const void*>(s1), "\xB0\x01\xC3", 3) == 0) {
+        g_vtable_block[1 + 1] = reinterpret_cast<std::uintptr_t>(&HookIsStereoEnabled);
+    }
     g_vtable_block[1 + f::kSlotCalculateStereoViewOffset] =
         reinterpret_cast<std::uintptr_t>(&HookCalculateStereoViewOffset);
     g_vtable_block[1 + f::kSlotGetStereoProjectionMatrix] =
@@ -709,6 +725,9 @@ void HotkeyLoop() {
         const ULONGLONG now = GetTickCount64();
         if (now >= next_live_poll) {
             PollLiveControl();
+            SetStereoActive(!g_req_bypass.load(std::memory_order_relaxed) &&
+                            g_req_live_sbs.load(std::memory_order_relaxed) &&
+                            IsFullSbsSwapchainActive());
             next_live_poll = now + kLiveControlPollMs;
         }
         const bool f8 = (GetAsyncKeyState(VK_F8) & 0x8000) != 0;
@@ -758,6 +777,10 @@ bool InstallAtProcessStart() {
     if (!InstallGetProjectionDataHook()) return false;
     g_hook_installed.store(true, std::memory_order_release);
     return true;
+}
+
+bool IsLiveSbsWanted() {
+    return g_req_live_sbs.load(std::memory_order_relaxed);
 }
 
 void RunStereoWorker(const Config& config) {

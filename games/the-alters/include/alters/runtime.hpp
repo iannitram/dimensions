@@ -27,6 +27,9 @@ Config LoadConfig();
 // nothing on any mismatch.
 bool InstallAtProcessStart();
 
+// True when M41 live control currently requests Full-SBS output (`sbs == 1`).
+bool IsLiveSbsWanted();
+
 // Runs on the worker thread started from DllMain: publishes the ini values to the hook and polls
 // the hotkeys. It never touches the device. Never returns while the game runs.
 void RunStereoWorker(const Config& config);

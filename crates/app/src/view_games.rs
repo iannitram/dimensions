@@ -58,11 +58,28 @@ pub fn view_with_focus(s: &GamesState, focused_index: Option<usize>) -> Element<
         .spacing(12)
         .align_y(Alignment::Center);
         if game.has_recipe {
-            header_row = header_row.push(
-                button(text(xray::GAME_ANALYZE_BUTTON).size(13))
-                    .style(theme::secondary_button_style())
-                    .on_press(Msg::AnalyzeGame(appid)),
-            );
+            let is_armed = s.armed_store_key.as_deref() == Some(store_key.as_str());
+            let arm_label = if is_armed {
+                desktop::ARMED_SBS_BUTTON
+            } else {
+                desktop::ARM_SBS_BUTTON
+            };
+            header_row = header_row
+                .push(
+                    button(text(desktop::LAUNCH_GAME_BUTTON).size(13))
+                        .style(theme::primary_button_style())
+                        .on_press(Msg::LaunchPressed(store_key.clone())),
+                )
+                .push(
+                    button(text(arm_label).size(13))
+                        .style(theme::chip_button_style(is_armed))
+                        .on_press(Msg::ToggleArm(store_key.clone())),
+                )
+                .push(
+                    button(text(xray::GAME_ANALYZE_BUTTON).size(13))
+                        .style(theme::secondary_button_style())
+                        .on_press(Msg::AnalyzeGame(appid)),
+                );
         }
         header_row = header_row.push(
             button(text(desktop::UNDO_BUTTON).size(13))
