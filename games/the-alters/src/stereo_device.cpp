@@ -463,11 +463,16 @@ double* HookGetStereoProjectionMatrix(void* self, double* out_matrix, int view_i
     if (g_config.fov_from_game) {
         fov = static_cast<double>(g_game_fov[view_index].load(std::memory_order_relaxed));
     }
+    std::uint32_t sc_w = 0, sc_h = 0;
+    GetSwapchainSize(&sc_w, &sc_h);
+    const double eye_aspect = math::IsFullSbsSwapchain(sc_w, sc_h)
+                                  ? (0.5 * static_cast<double>(sc_w) / static_cast<double>(sc_h))
+                                  : (16.0 / 9.0);
     const double ipd_mm = g_pair_ipd_mm.load(std::memory_order_relaxed);
     const double orig_m00 = m[0];
     const double orig_m11 = m[5];
     const math::ProjectionEdit e =
-        math::EditProjection(m, sign, fov, ipd_mm, g_config.convergence_m);
+        math::EditProjection(m, sign, fov, ipd_mm, g_config.convergence_m, eye_aspect);
     if (e.fov_applied) g_proj_game_fov.fetch_add(1, std::memory_order_relaxed);
 
     const std::uint64_t n = g_proj_calls.fetch_add(1, std::memory_order_relaxed);
@@ -499,8 +504,24 @@ double* HookGetStereoProjectionMatrix(void* self, double* out_matrix, int view_i
 
 // ---- patch -----------------------------------------------------------------------------------
 
+bool IsKnownStereoEnabledStub(const Range& code_sec, std::uintptr_t fn) noexcept {
+    if (code_sec.Contains(fn, 3) &&
+        std::memcmp(reinterpret_cast<const void*>(fn), "\xB0\x01\xC3", 3) == 0) {
+        return true;
+    }
+    if (code_sec.Contains(fn, 6) &&
+        std::memcmp(reinterpret_cast<const void*>(fn), "\xB8\x01\x00\x00\x00\xC3", 6) == 0) {
+        return true;
+    }
+    if (code_sec.Contains(fn, 7) &&
+        std::memcmp(reinterpret_cast<const void*>(fn), "\x48\x8B\x01\x48\xFF\x60\x08", 7) == 0) {
+        return true;
+    }
+    return false;
+}
+
 bool HookIsStereoEnabled(const void* /*self*/) {
-    if (g_req_bypass.load(std::memory_order_relaxed)) return true;
+    if (g_req_bypass.load(std::memory_order_relaxed)) return IsFullSbsSwapchainActive();
     if (!g_req_live_sbs.load(std::memory_order_relaxed)) return false;
     std::uint32_t sc_w = 0, sc_h = 0;
     GetSwapchainSize(&sc_w, &sc_h);
@@ -568,11 +589,15 @@ bool CheckVtableAndBuildCopy(const std::uintptr_t* vtable) {
     g_orig_proj = reinterpret_cast<GetProjFn>(s12);
     g_vtable_block[0] = vtable[-1];
     std::memcpy(&g_vtable_block[1], vtable, count * sizeof(void*));
-    const std::uintptr_t s1 = vtable[1];
-    if (g_text.Contains(s1, 3) &&
-        std::memcmp(reinterpret_cast<const void*>(s1), "\xB0\x01\xC3", 3) == 0) {
+    const bool hk_s1 = IsKnownStereoEnabledStub(g_text, vtable[1]);
+    const bool hk_s2 = IsKnownStereoEnabledStub(g_text, vtable[2]);
+    if (hk_s1) {
         g_vtable_block[1 + 1] = reinterpret_cast<std::uintptr_t>(&HookIsStereoEnabled);
     }
+    if (hk_s2) {
+        g_vtable_block[1 + 2] = reinterpret_cast<std::uintptr_t>(&HookIsStereoEnabled);
+    }
+    Log("patch: stereo-enabled vtable hooks slot1=%d slot2=%d", hk_s1 ? 1 : 0, hk_s2 ? 1 : 0);
     g_vtable_block[1 + f::kSlotCalculateStereoViewOffset] =
         reinterpret_cast<std::uintptr_t>(&HookCalculateStereoViewOffset);
     g_vtable_block[1 + f::kSlotGetStereoProjectionMatrix] =
@@ -617,7 +642,7 @@ PatchResult PatchDeviceOnGameThread(void* engine) {
         Log("patch: device %p has no reference controller; changing nothing", object);
         return PatchResult::kRefused;
     }
-    if (!Readable(reinterpret_cast<std::uintptr_t>(object), sizeof(void*))) {
+    if (!Readable(reinterpret_cast<std::uintptr_t>(object), 0x1C)) {
         return PatchResult::kRetry;
     }
     const auto* vtable = *static_cast<std::uintptr_t* const*>(object);
@@ -634,11 +659,16 @@ PatchResult PatchDeviceOnGameThread(void* engine) {
         return PatchResult::kRetry;
     }
 
+    const std::int32_t eye_w = 1920;
+    const std::int32_t eye_h = 1080;
+    std::memcpy(static_cast<char*>(object) + f::kFakeDeviceWidthOffset, &eye_w, 4);
+    std::memcpy(static_cast<char*>(object) + f::kFakeDeviceHeightOffset, &eye_h, 4);
     int width = 0, height = 0;
     float fov = 0.0f;
     std::memcpy(&fov, static_cast<const char*>(object) + f::kFakeDeviceFovOffset, 4);
     std::memcpy(&width, static_cast<const char*>(object) + f::kFakeDeviceWidthOffset, 4);
     std::memcpy(&height, static_cast<const char*>(object) + f::kFakeDeviceHeightOffset, 4);
+    MemoryBarrier();
     InterlockedExchangePointer(reinterpret_cast<PVOID volatile*>(object),
                                static_cast<void*>(&g_vtable_block[1]));
     Log("patch: on the game thread (tid %lu, in GetProjectionData): device=%p controller=%p "
@@ -740,7 +770,8 @@ void HotkeyLoop() {
         if (f9 && !f9_down) {
             const bool bypass = !g_req_bypass.load();
             g_req_bypass.store(bypass);
-            SetStereoActive(!bypass);
+            SetStereoActive(!bypass && g_req_live_sbs.load(std::memory_order_relaxed) &&
+                            IsFullSbsSwapchainActive());
             Log("hotkey F9: %s (from the next eye pair)",
                 bypass ? "bypass, original slots" : "our slots");
         }
@@ -750,7 +781,9 @@ void HotkeyLoop() {
         if (!patched_logged) {
             if (g_patched_device.load() != nullptr) {
                 patched_logged = true;
-                SetStereoActive(!g_req_bypass.load());
+                SetStereoActive(!g_req_bypass.load(std::memory_order_relaxed) &&
+                                g_req_live_sbs.load(std::memory_order_relaxed) &&
+                                IsFullSbsSwapchainActive());
                 Log("worker: device patched %llu ms after the worker started",
                     static_cast<unsigned long long>(now - start));
             } else if (now >= next_progress) {

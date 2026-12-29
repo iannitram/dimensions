@@ -171,11 +171,13 @@ void init_from_environment(float base_ipd_mm) noexcept {
     init_st.depth = launch_depth;
     init_st.header_ok = true;
     apply_state(init_st);
+    poll();
 
     Logger::instance().write(
-        "[flat3d-sm2] live: control=%d saved_depth=%u effective_ipd_mm=%.1f (M41)",
+        "[flat3d-sm2] live: control=%d saved_depth=%u sbs=%d effective_ipd_mm=%.1f (M41)",
         g_path_valid ? 1 : 0,
         launch_depth,
+        g_sbs_wanted.load(std::memory_order_acquire) ? 1 : 0,
         static_cast<double>(g_effective_ipd_m.load(std::memory_order_acquire) * 1000.0f));
 }
 

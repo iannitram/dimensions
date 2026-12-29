@@ -413,10 +413,11 @@ pub fn run_with_glasses<T>(
                 .transpose()
         })
         .map_err(|e| format!("recipe: {e}"));
-    let force_3d = glasses == GlassesState::ThreeD
-        && appid(env).ok().is_some_and(|id| {
-            crate::xreal_routing::consume_force_3d_token(paths, &StoreKey::Steam(id), now)
-        });
+    let launch_token = appid(env).ok().and_then(|id| {
+        crate::xreal_routing::consume_force_launch_token(paths, &StoreKey::Steam(id), now)
+    });
+    let force_3d = glasses == GlassesState::ThreeD && launch_token == Some(true);
+    let force_standby = glasses != GlassesState::ThreeD && launch_token.is_some();
     let effective_recipe = match &recipe {
         Ok(Some(rec)) if force_3d && rec.safe == "yes" && rec.status != "works-now" => {
             let mut promoted = rec.clone();
@@ -466,16 +467,16 @@ pub fn run_with_glasses<T>(
     if launch.record.mode == RunMode::Flat {
         if let Ok(id) = appid(env) {
             let switch_on = settings.as_ref().is_ok_and(|s| s.game_on(id));
-            let allow_build = crate::xreal_routing::auto_prefs_path(paths).is_file();
             let standby_candidate = if switch_on
-                && crate::xreal_routing::standby_prearm_enabled(paths, glasses)
+                && glasses != GlassesState::ThreeD
+                && (force_standby || crate::xreal_routing::standby_prearm_enabled(paths, glasses))
                 && !env.get("HOME").is_none_or(String::is_empty)
             {
                 recipe
                     .as_ref()
                     .ok()
                     .and_then(Option::as_ref)
-                    .filter(|rec| rec.safe == "yes" && (rec.status == "works-now" || allow_build))
+                    .filter(|rec| rec.safe == "yes" && (rec.status == "works-now" || force_standby))
                     .and_then(|rec| {
                         let handler = crate::injectors::find_route(rec.route_id.as_deref()?)?;
                         handler

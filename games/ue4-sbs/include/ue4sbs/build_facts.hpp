@@ -11,7 +11,9 @@
 namespace ue4sbs::facts {
 
 // IStereoRendering vtable slots in UE 4.26 / 4.27 (28-slot FFakeStereoRendering vtable).
-inline constexpr std::size_t kSlotAdjustViewRect = 16;              // byte offset 0x80
+inline constexpr std::size_t kSlotIsStereoEnabled = 1;               // byte offset 0x08
+inline constexpr std::size_t kSlotIsStereoEnabledOnNextFrame = 2;    // byte offset 0x10
+inline constexpr std::size_t kSlotAdjustViewRect = 16;               // byte offset 0x80
 inline constexpr std::size_t kSlotCalculateStereoViewOffset = 19;   // byte offset 0x98
 inline constexpr std::size_t kSlotGetStereoProjectionMatrix = 20;   // byte offset 0xA0
 inline constexpr std::size_t kMinVtableSlots = 24;

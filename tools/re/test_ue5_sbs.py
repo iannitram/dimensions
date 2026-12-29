@@ -106,6 +106,8 @@ int main() {
     }
 
     // Vtable slot offsets in UE 5.2 - 5.4.
+    if (ue5sbs::facts::kSlotIsStereoEnabled * 8 != 0x08) return 21;
+    if (ue5sbs::facts::kSlotIsStereoEnabledOnNextFrame * 8 != 0x10) return 22;
     if (ue5sbs::facts::kSlotAdjustViewRect * 8 != 0x40) return 14;
     if (ue5sbs::facts::kSlotCalculateStereoViewOffset * 8 != 0x58) return 15;
     if (ue5sbs::facts::kSlotGetStereoProjectionMatrix * 8 != 0x60) return 16;
@@ -189,6 +191,8 @@ class Ue5SbsTests(unittest.TestCase):
             doc_raw = doc_path.read_text(encoding="utf-8")
             doc_low = doc_raw.lower()
             self.assertIn(exe_name, doc_raw, prof_id)
+            self.assertIn("IsStereoEnabled", doc_raw, prof_id)
+            self.assertIn("IsStereoEnabledOnNextFrame", doc_raw, prof_id)
             for hex_val in (
                 tds,
                 soi,

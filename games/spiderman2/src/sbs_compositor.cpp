@@ -1235,7 +1235,8 @@ HRESULT STDMETHODCALLTYPE hk_create_swapchain_hwnd(
     IDXGIOutput* pRestrictToOutput,
     IDXGISwapChain1** ppSwapChain) noexcept {
     UINT target_w = g_cfg.sbs_width, target_h = g_cfg.sbs_height;
-    if (!t_bypass_window_spoof && pDesc && hWnd && sbs_monitor_size_for_hwnd(hWnd, target_w, target_h) &&
+    if (!t_bypass_window_spoof && sm2sbs::live::sbs_wanted() && pDesc && hWnd &&
+        sbs_monitor_size_for_hwnd(hWnd, target_w, target_h) &&
         (pDesc->Width == g_cfg.eye_width || pDesc->Width == 0) &&
         (pDesc->Height == g_cfg.eye_height || pDesc->Height == 0)) {
         DXGI_SWAP_CHAIN_DESC1 widened = *pDesc;
@@ -1271,7 +1272,7 @@ HRESULT STDMETHODCALLTYPE hk_resize_buffers(
     g_ui_is_root = false;
     ReleaseSRWLockExclusive(&g_gpu_lock);
 
-    if (!t_bypass_window_spoof && swap &&
+    if (!t_bypass_window_spoof && sm2sbs::live::sbs_wanted() && swap &&
         (Width == g_cfg.eye_width || Width == 0) &&
         (Height == g_cfg.eye_height || Height == 0)) {
         DXGI_SWAP_CHAIN_DESC sd{};
@@ -1335,15 +1336,22 @@ void ensure_borderless_sbs_window(HWND hwnd) noexcept {
         int flat_w = is_sbs_monitor_dims(mon_w, mon_h) ? static_cast<int>(g_cfg.eye_width) : mon_w;
         int flat_h = is_sbs_monitor_dims(mon_w, mon_h) ? static_cast<int>(g_cfg.eye_height) : mon_h;
         if (flat_w <= 0 || flat_h <= 0) return;
-        RECT cr{};
+        RECT cr{}, wr{};
         GetClientRect(hwnd, &cr);
-        if ((cr.right - cr.left) == flat_w && (cr.bottom - cr.top) == flat_h) {
+        if ((cr.right - cr.left) == flat_w && (cr.bottom - cr.top) == flat_h &&
+            GetWindowRect(hwnd, &wr) &&
+            wr.left == mi.rcMonitor.left && wr.top == mi.rcMonitor.top) {
             return;
+        }
+        const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        if ((style & (WS_CAPTION | WS_THICKFRAME)) != 0) {
+            const LONG_PTR borderless =
+                (style & ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU)) |
+                static_cast<LONG_PTR>(WS_POPUP);
+            SetWindowLongPtrW(hwnd, GWL_STYLE, borderless);
         }
         SetWindowPos(hwnd, nullptr, mi.rcMonitor.left, mi.rcMonitor.top, flat_w, flat_h,
                      SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-        PostMessageW(hwnd, WM_SIZE, SIZE_RESTORED,
-                     MAKELPARAM(static_cast<WORD>(flat_w), static_cast<WORD>(flat_h)));
         return;
     }
     if (!is_sbs_monitor_dims(mon_w, mon_h)) {
@@ -2051,9 +2059,9 @@ HRESULT STDMETHODCALLTYPE hk_present(IDXGISwapChain* swap, UINT sync_interval, U
         ~PresentScope() noexcept { flag = false; }
     } scope{(t_in_present = true, t_in_present)};
 
-    attach_window_spoof(swap);
     const bool prev_sbs = sm2sbs::live::sbs_wanted();
     sm2sbs::live::poll();
+    attach_window_spoof(swap);
     if (sm2sbs::live::sbs_wanted() != prev_sbs && g_hwnd && g_msg_widen) {
         PostMessageW(g_hwnd, g_msg_widen, 0, 0);
     }

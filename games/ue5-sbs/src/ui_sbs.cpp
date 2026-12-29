@@ -900,19 +900,24 @@ void SyncWindowToLiveSbs(IDXGISwapChain* sc) {
     }
 
     g_last_resize_frame.store(frame, std::memory_order_relaxed);
-    LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-    if ((style & (WS_CAPTION | WS_THICKFRAME)) != 0) {
-        style = (style & ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) |
-                static_cast<LONG_PTR>(WS_POPUP);
-        SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+    const DWORD wnd_tid = GetWindowThreadProcessId(hwnd, nullptr);
+    const bool same_thread = (wnd_tid != 0 && wnd_tid == GetCurrentThreadId());
+    if (same_thread) {
+        LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        if ((style & (WS_CAPTION | WS_THICKFRAME)) != 0) {
+            style = (style & ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) |
+                    static_cast<LONG_PTR>(WS_POPUP);
+            SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+        }
+        SetWindowPos(hwnd, nullptr, mon_x, mon_y, target_w, target_h,
+                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    } else {
+        SetWindowPos(hwnd, nullptr, mon_x, mon_y, target_w, target_h,
+                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
     }
-    SetWindowPos(hwnd, nullptr, mon_x, mon_y, target_w, target_h,
-                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-    PostMessageW(hwnd, WM_SIZE, SIZE_RESTORED,
-                 MAKELPARAM(static_cast<WORD>(target_w), static_cast<WORD>(target_h)));
     if (g_log) {
-        g_log("window: live mode resize %ux%u -> %dx%d at (%ld,%ld) (want_sbs=%d)", cur_w, cur_h,
-              target_w, target_h, mon_x, mon_y, want_sbs ? 1 : 0);
+        g_log("window: live mode resize %ux%u -> %dx%d at (%ld,%ld) (want_sbs=%d async=%d)", cur_w,
+              cur_h, target_w, target_h, mon_x, mon_y, want_sbs ? 1 : 0, same_thread ? 0 : 1);
     }
 }
 
@@ -923,12 +928,12 @@ HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* sc, UINT sync, UINT flag
     }
 
     TryPatchStereoDevice();
-    SyncWindowToLiveSbs(sc);
 
     const HRESULT hr = g_orig_present(sc, sync, flags);
     if (FAILED(hr)) return hr;
 
     const std::uint64_t f = g_real_presents.fetch_add(1, std::memory_order_relaxed) + 1;
+    SyncWindowToLiveSbs(sc);
     const std::uint64_t ui = g_ui_draws.load(std::memory_order_relaxed);
 
     LARGE_INTEGER now{};

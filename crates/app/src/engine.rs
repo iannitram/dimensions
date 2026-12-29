@@ -142,6 +142,7 @@ fn gamepad_stream() -> impl iced::futures::Stream<Item = gamepad::NavAction> {
 }
 
 fn load_glasses(p: &EnginePaths) -> Result<(GlassesReport, bool), String> {
+    xreal_routing::touch_app_heartbeat(p);
     let report = glasses::detect_in_paths(p).map_err(|e| desktop::format_io_error(&e))?;
     let running = desktop::active_game_running(p) || xreal_routing::detect_active_run(p).is_some();
     Ok((report, running))
@@ -372,7 +373,7 @@ pub fn perform_at(p: &EnginePaths, effect: Effect) -> Message {
                 connector.as_deref(),
                 active.as_ref(),
             );
-            Message::Noop
+            Message::RouteWindowDone
         }
         Effect::LaunchGame {
             store_key,
@@ -391,15 +392,18 @@ pub fn perform_at(p: &EnginePaths, effect: Effect) -> Message {
                 result,
             }
         }
-        Effect::RelaunchIn3d {
-            store_key,
-            pid,
-            now,
-        } => {
+        Effect::RelaunchIn3d { target, now } => {
             let mut runner = exec::SystemRunner;
-            let result = match xreal_routing::parse_store_key(&store_key) {
-                Some(key) => xreal_routing::relaunch_in_3d(p, &mut runner, &key, pid, now),
-                None => Err(store_key),
+            let result = match xreal_routing::parse_store_key(&target.store_key) {
+                Some(key) => xreal_routing::relaunch_in_3d(
+                    p,
+                    &mut runner,
+                    &key,
+                    target.pid,
+                    target.start_ticks,
+                    now,
+                ),
+                None => Err(target.store_key),
             };
             Message::GameLaunched {
                 three_d: true,
@@ -446,11 +450,10 @@ fn error_message(effect: &Effect, text: String) -> Message {
             three_d: true,
             result: Err(text),
         },
-        Effect::RouteActiveWindow { .. }
-        | Effect::ApplyHostCommand(_)
-        | Effect::OpenUrl(_)
-        | Effect::Notify(_)
-        | Effect::Copy(_) => Message::Noop,
+        Effect::RouteActiveWindow { .. } => Message::RouteWindowDone,
+        Effect::ApplyHostCommand(_) | Effect::OpenUrl(_) | Effect::Notify(_) | Effect::Copy(_) => {
+            Message::Noop
+        }
     }
 }
 

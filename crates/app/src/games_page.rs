@@ -22,6 +22,8 @@ pub struct GamesState {
     pub preset_drafts: BTreeMap<u32, String>,
     /// Canonical store key armed to auto-launch when Xreal glasses switch to Full-SBS (ruling 80).
     pub armed_store_key: Option<String>,
+    /// Store key currently running live on its stereo hook in Full-SBS 3D (suppresses stale restart note).
+    pub active_3d_store_key: Option<String>,
     /// Latest load, switch-save, preset, or undo error banner.
     pub error: Option<String>,
     /// Human-readable summary from the most recent completed `Undo` or preset action.
@@ -36,6 +38,7 @@ impl Default for GamesState {
             presets: PresetStore::default(),
             preset_drafts: BTreeMap::new(),
             armed_store_key: None,
+            active_3d_store_key: None,
             error: None,
             note: None,
         }

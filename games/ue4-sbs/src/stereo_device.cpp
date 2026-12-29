@@ -316,10 +316,26 @@ void PollLiveControl() {
     }
 }
 
-// ---- Slot 1: IsStereoEnabled (+0x08) --------------------------------------------------------
+// ---- Slots 1 & 2: IsStereoEnabled (+0x08) / IsStereoEnabledOnNextFrame (+0x10) --------------
+
+bool IsKnownStereoEnabledStub(const Range& code_sec, std::uintptr_t fn) noexcept {
+    if (code_sec.Contains(fn, 3) &&
+        std::memcmp(reinterpret_cast<const void*>(fn), "\xB0\x01\xC3", 3) == 0) {
+        return true;
+    }
+    if (code_sec.Contains(fn, 6) &&
+        std::memcmp(reinterpret_cast<const void*>(fn), "\xB8\x01\x00\x00\x00\xC3", 6) == 0) {
+        return true;
+    }
+    if (code_sec.Contains(fn, 7) &&
+        std::memcmp(reinterpret_cast<const void*>(fn), "\x48\x8B\x01\x48\xFF\x60\x08", 7) == 0) {
+        return true;
+    }
+    return false;
+}
 
 bool HookIsStereoEnabled(const void* /*self*/) {
-    if (g_req_bypass.load(std::memory_order_relaxed)) return true;
+    if (g_req_bypass.load(std::memory_order_relaxed)) return IsFullSbsSwapchainActive();
     if (!g_req_live_sbs.load(std::memory_order_relaxed)) return false;
     std::uint32_t sc_w = 0, sc_h = 0;
     GetSwapchainSize(&sc_w, &sc_h);
@@ -540,11 +556,17 @@ bool CheckVtableAndBuildCopy(const std::uintptr_t* vtable) {
     g_orig_proj = reinterpret_cast<GetProjFn>(s20);
     g_vtable_block[0] = vtable[-1];
     std::memcpy(&g_vtable_block[1], vtable, count * sizeof(void*));
-    const std::uintptr_t s1 = vtable[1];
-    if (g_text.Contains(s1, 3) &&
-        std::memcmp(reinterpret_cast<const void*>(s1), "\xB0\x01\xC3", 3) == 0) {
-        g_vtable_block[1 + 1] = reinterpret_cast<std::uintptr_t>(&HookIsStereoEnabled);
+    const bool hk_s1 = IsKnownStereoEnabledStub(g_text, vtable[f::kSlotIsStereoEnabled]);
+    const bool hk_s2 = IsKnownStereoEnabledStub(g_text, vtable[f::kSlotIsStereoEnabledOnNextFrame]);
+    if (hk_s1) {
+        g_vtable_block[1 + f::kSlotIsStereoEnabled] =
+            reinterpret_cast<std::uintptr_t>(&HookIsStereoEnabled);
     }
+    if (hk_s2) {
+        g_vtable_block[1 + f::kSlotIsStereoEnabledOnNextFrame] =
+            reinterpret_cast<std::uintptr_t>(&HookIsStereoEnabled);
+    }
+    Log("patch: stereo-enabled vtable hooks slot1=%d slot2=%d", hk_s1 ? 1 : 0, hk_s2 ? 1 : 0);
     g_vtable_block[1 + f::kSlotCalculateStereoViewOffset] =
         reinterpret_cast<std::uintptr_t>(&HookCalculateStereoViewOffset);
     g_vtable_block[1 + f::kSlotGetStereoProjectionMatrix] =
@@ -649,9 +671,13 @@ void TryPatchStereoDevice() {
         !g_takeover_enabled.load(std::memory_order_acquire) || g_profile == nullptr) {
         return;
     }
-    PollLiveControl();
-    SetStereoActive(!g_req_bypass.load(std::memory_order_relaxed) &&
-                    g_req_live_sbs.load(std::memory_order_relaxed) && IsFullSbsSwapchainActive());
+    const bool full_sbs = IsFullSbsSwapchainActive();
+    if (!full_sbs) {
+        SetUiShiftMode(false);
+    }
+    const bool active_sbs = !g_req_bypass.load(std::memory_order_relaxed) &&
+                            g_req_live_sbs.load(std::memory_order_relaxed) && full_sbs;
+    SetStereoActive(active_sbs);
     void* engine = LoadPtr(g_base + g_rvas.g_engine);
     if (engine == nullptr) return;
 
@@ -691,7 +717,9 @@ void TryPatchStereoDevice() {
                     const_cast<void*>(static_cast<const void*>(vtable)));
                 if (prev == static_cast<const void*>(vtable)) {
                     g_patched_device.store(object, std::memory_order_release);
-                    SetStereoActive(!g_req_bypass.load(std::memory_order_relaxed));
+                    SetStereoActive(!g_req_bypass.load(std::memory_order_relaxed) &&
+                                    g_req_live_sbs.load(std::memory_order_relaxed) &&
+                                    IsFullSbsSwapchainActive());
                     Log("patch: installed UE4 vtable copy on FFakeStereoRendering=%p "
                         "controller=%p (GEngine=%p+0x%zx, eye=1920x1080)",
                         object, controller, engine, g_profile->stereo_device_offset);
@@ -750,7 +778,8 @@ void RunStereoWorker(const Config& config) {
         if (f9 && !f9_down) {
             const bool bypass = !g_req_bypass.load();
             g_req_bypass.store(bypass);
-            SetStereoActive(!bypass);
+            SetStereoActive(!bypass && g_req_live_sbs.load(std::memory_order_relaxed) &&
+                            IsFullSbsSwapchainActive());
             Log("hotkey F9: bypass=%d", bypass ? 1 : 0);
         }
         f8_down = f8;

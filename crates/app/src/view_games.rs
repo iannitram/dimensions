@@ -162,8 +162,11 @@ pub fn view_with_focus(s: &GamesState, focused_index: Option<usize>) -> Element<
 
             details = details.push(preset_row).push(preset_edit_row);
 
-            if let Some(note) = desktop::live_controls_restart_note(game) {
-                details = details.push(text(note).size(12).color(theme::STATUS_WARN));
+            let active_live_3d = s.active_3d_store_key.as_deref() == Some(store_key.as_str());
+            if !active_live_3d {
+                if let Some(note) = desktop::live_controls_restart_note(game) {
+                    details = details.push(text(note).size(12).color(theme::STATUS_WARN));
+                }
             }
         }
 

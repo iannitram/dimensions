@@ -106,10 +106,6 @@ impl RouteHandler for Aw2Route {
             args: Vec::new(),
         })
     }
-
-    fn standby_env(&self, three_d_env: &RouteEnv) -> Option<RouteEnv> {
-        Some(crate::injectors::standby_1080p_env(three_d_env))
-    }
 }
 
 /// Relative path inside a Proton prefix (`pfx/` root) to Alan Wake 2's JSON-formatted Northlight
