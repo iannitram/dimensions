@@ -65,6 +65,9 @@ class MafiaStereoTests(unittest.TestCase):
         self.assertIn("_ReturnAddress()", probe)
         self.assertIn("InterlockedCompareExchange", probe)
         self.assertIn("DXGI_PRESENT_TEST", ui)
+        self.assertIn("SWP_ASYNCWINDOWPOS", ui)
+        self.assertIn("IsKnownArchStereoEnabledStub(g_dev_vtable_copy[1 + 1])", probe)
+        self.assertIn("IsKnownArchStereoEnabledStub(g_dev_vtable_copy[1 + 2])", probe)
         self.assertNotIn("g_cmd_lock", ui)
         self.assertNotIn("g_backbuffer_rtvs", ui)
 

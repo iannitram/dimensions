@@ -270,6 +270,10 @@ impl RouteHandler for Ue4SbsRoute {
         )?;
         Ok((journal, ue4_sbs_route_env(parsed.rhi)))
     }
+
+    fn standby_env(&self, three_d_env: &RouteEnv) -> Option<RouteEnv> {
+        Some(crate::injectors::standby_1080p_env(three_d_env))
+    }
 }
 
 /// Constructs the launch-time [`RouteEnv`] for `route: ue4-sbs` under Proton.

@@ -607,8 +607,8 @@ void HookedCalcOffset(void* self, int view_index, double* view_rotation,
         g_pair_eye_offset_m.store(eye_m, std::memory_order_relaxed);
         if (g_eye_offset_m_ptr) *g_eye_offset_m_ptr = eye_m;
 
-        // S5/S6: Keep ui_sbs active whenever the swapchain is Full-SBS (even in flat 2D mode).
-        SetStereoActive(full_sbs);
+        // S5/S6: Keep ui_sbs active whenever the swapchain is Full-SBS and live SBS is wanted.
+        SetStereoActive(full_sbs && live_sbs);
     }
 
     // S3: Capture FMinimalViewInfo.FOV ONLY when called from verified ULocalPlayer::GetProjectionData.
@@ -665,6 +665,27 @@ double* HookedGetProj(void* self, double* out_matrix, int view_index) {
     return m;
 }
 
+bool IsKnownArchStereoEnabledStub(std::uintptr_t fn) noexcept {
+    if (g_arch.Contains(fn, 3) &&
+        std::memcmp(reinterpret_cast<const void*>(fn), "\xB0\x01\xC3", 3) == 0) {
+        return true;
+    }
+    if (g_arch.Contains(fn, 6) &&
+        std::memcmp(reinterpret_cast<const void*>(fn), "\xB8\x01\x00\x00\x00\xC3", 6) == 0) {
+        return true;
+    }
+    if (g_arch.Contains(fn, 7) &&
+        std::memcmp(reinterpret_cast<const void*>(fn), "\x48\x8B\x01\x48\xFF\x60\x08", 7) == 0) {
+        return true;
+    }
+    return false;
+}
+
+bool HookedIsStereoEnabled(const void* /*self*/) {
+    if (!g_req_live_sbs.load(std::memory_order_relaxed)) return false;
+    return IsFullSbsSwapchainActive();
+}
+
 bool InstallDeviceHooks(std::uintptr_t engine, std::uintptr_t dev) {
     if (dev == 0 || dev == g_hooked_device) return dev != 0;
     const std::uintptr_t vt = LoadPtr(dev);
@@ -695,6 +716,15 @@ bool InstallDeviceHooks(std::uintptr_t engine, std::uintptr_t dev) {
     }
     if (n <= 12) return false;
     g_dev_vtable_copy[0] = LoadPtr(vt - 8);
+    const bool hk_s1 = IsKnownArchStereoEnabledStub(g_dev_vtable_copy[1 + 1]);
+    const bool hk_s2 = IsKnownArchStereoEnabledStub(g_dev_vtable_copy[1 + 2]);
+    if (hk_s1) {
+        g_dev_vtable_copy[1 + 1] = reinterpret_cast<std::uintptr_t>(&HookedIsStereoEnabled);
+    }
+    if (hk_s2) {
+        g_dev_vtable_copy[1 + 2] = reinterpret_cast<std::uintptr_t>(&HookedIsStereoEnabled);
+    }
+    Log("stereo: stereo-enabled vtable hooks slot1=%d slot2=%d", hk_s1 ? 1 : 0, hk_s2 ? 1 : 0);
     g_orig_calc = reinterpret_cast<CalcOffsetFn>(g_dev_vtable_copy[1 + 11]);
     g_orig_proj = reinterpret_cast<GetProjFn>(g_dev_vtable_copy[1 + 12]);
     g_dev_vtable_copy[1 + 11] = reinterpret_cast<std::uintptr_t>(&HookedCalcOffset);
@@ -780,7 +810,7 @@ void HookedEngineTick(void* self, float delta_seconds, bool idle_mode) {
             if (ok && dev != 0) {
                 ApplyEyeOffsetSettings();
                 if (InstallDeviceHooks(engine, dev)) {
-                    SetStereoActive(true);
+                    SetStereoActive(full_sbs && g_req_live_sbs.load(std::memory_order_relaxed));
                     ApplyStereoCVars(sc_w, sc_h);
                     g_init_done.store(true, std::memory_order_release);
                 }
@@ -832,6 +862,9 @@ void PollLiveControl() {
             const bool prev_3d = g_req_live_3d.exchange(lc.stereo_3d, std::memory_order_relaxed);
             const bool prev_sbs = g_req_live_sbs.exchange(lc.sbs, std::memory_order_relaxed);
             const int prev_depth = g_req_live_depth.exchange(lc.depth, std::memory_order_relaxed);
+            if (g_init_done.load(std::memory_order_acquire)) {
+                SetStereoActive(IsFullSbsSwapchainActive() && lc.sbs);
+            }
             if (prev_3d != lc.stereo_3d || prev_sbs != lc.sbs || prev_depth != lc.depth) {
                 const float eff = math::EffectiveIpdMm(g_base_ipd_mm, lc.depth, lc.stereo_3d, lc.sbs);
                 Log("live-control: stereo-3d=%d sbs=%d depth=%d -> eff_ipd=%.1f mm",
@@ -938,6 +971,10 @@ FARPROC Real(const char* symbol) {
     return p;
 }
 
+bool IsLiveSbsWanted() {
+    return g_req_live_sbs.load(std::memory_order_relaxed);
+}
+
 void Attach() {
     wchar_t exe[MAX_PATH]{};
     const DWORD len = GetModuleFileNameW(nullptr, exe, MAX_PATH);
@@ -950,6 +987,7 @@ void Attach() {
     g_game.store(true, std::memory_order_release);
     g_main_tid = GetCurrentThreadId();
     DeleteFileW((g_dir + L"flat3d-mafia.log").c_str());
+    PollLiveControl();
     InitUiSbs(&Log, ReadIniBool("hud_sbs", true), ReadIniBool("ui_fix_aspect", true));
     if (HANDLE t = CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr)) CloseHandle(t);
 }

@@ -20,6 +20,10 @@ pub struct GamesState {
     pub presets: PresetStore,
     /// Draft preset name inputs keyed by Steam appid.
     pub preset_drafts: BTreeMap<u32, String>,
+    /// Canonical store key armed to auto-launch when Xreal glasses switch to Full-SBS (ruling 80).
+    pub armed_store_key: Option<String>,
+    /// Store key currently running live on its stereo hook in Full-SBS 3D (suppresses stale restart note).
+    pub active_3d_store_key: Option<String>,
     /// Latest load, switch-save, preset, or undo error banner.
     pub error: Option<String>,
     /// Human-readable summary from the most recent completed `Undo` or preset action.
@@ -33,6 +37,8 @@ impl Default for GamesState {
             filter: desktop::ALL_GAMES_FILTER.into(),
             presets: PresetStore::default(),
             preset_drafts: BTreeMap::new(),
+            armed_store_key: None,
+            active_3d_store_key: None,
             error: None,
             note: None,
         }
@@ -132,6 +138,10 @@ pub enum Msg {
     ResetPresets(u32),
     /// User clicked Stereo X-Ray for `appid` to analyze its latest Steam screenshot.
     AnalyzeGame(u32),
+    /// User toggled Arm-for-SBS on `store_key` (`steam:<id>`, `native:<slug>`, `epic:<name>`).
+    ToggleArm(String),
+    /// User clicked Launch on `store_key`.
+    LaunchPressed(String),
 }
 
 /// Engine work requested by [`update`] in response to a [`Msg`].
@@ -166,6 +176,10 @@ pub enum Action {
     SavePresets(PresetStore),
     /// Open the Stereo X-Ray panel and analyze the latest Steam screenshot for `appid`.
     AnalyzeGame(u32),
+    /// Persist the newly armed (or cleared) `armed_store_key`.
+    SetArmedGame(Option<String>),
+    /// Launch `store_key` immediately from the app.
+    LaunchGame(String),
 }
 
 /// Converts a normalized `0.0..=1.0` preset depth ratio into a row's `[depth_min, depth_max]` range.
@@ -320,5 +334,17 @@ pub fn update(state: &mut GamesState, msg: Msg) -> Option<Action> {
             Some(Action::SavePresets(state.presets.clone()))
         }
         Msg::AnalyzeGame(appid) => Some(Action::AnalyzeGame(appid)),
+        Msg::ToggleArm(store_key) => {
+            if state.armed_store_key.as_deref() == Some(store_key.as_str()) {
+                state.armed_store_key = None;
+            } else {
+                state.armed_store_key = Some(store_key);
+            }
+            Some(Action::SetArmedGame(state.armed_store_key.clone()))
+        }
+        Msg::LaunchPressed(store_key) => {
+            state.error = None;
+            Some(Action::LaunchGame(store_key))
+        }
     }
 }

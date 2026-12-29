@@ -413,6 +413,19 @@ pub fn run_with_glasses<T>(
                 .transpose()
         })
         .map_err(|e| format!("recipe: {e}"));
+    let launch_token = appid(env).ok().and_then(|id| {
+        crate::xreal_routing::consume_force_launch_token(paths, &StoreKey::Steam(id), now)
+    });
+    let force_3d = glasses == GlassesState::ThreeD && launch_token == Some(true);
+    let force_standby = glasses != GlassesState::ThreeD && launch_token.is_some();
+    let effective_recipe = match &recipe {
+        Ok(Some(rec)) if force_3d && rec.safe == "yes" && rec.status != "works-now" => {
+            let mut promoted = rec.clone();
+            promoted.status = "works-now".to_string();
+            Ok(Some(promoted))
+        }
+        other => other.clone(),
+    };
     let mut route = |id: u32, recipe: &Recipe| -> Result<RouteEnv, String> {
         let not_installed = || format!("route: game {id} is not installed");
         let target_key = StoreKey::Steam(id);
@@ -427,12 +440,14 @@ pub fn run_with_glasses<T>(
             .map_err(|e| format!("route: {e}"))?;
         let mut env = ensure_applied(&game, recipe, &settings, paths, &mut *runner)
             .map_err(|e| format!("route: {e}"))?;
-        // Hand the running route the per-game live control record and the game's saved depth so a
-        // slider change applies in-process and the last depth survives a relaunch (`SPEC.md` M41).
-        env.env.extend(crate::live_control::launch_env(
+        // Hand the running route the per-game live control record and the game's saved depth,
+        // resetting `stereo_3d` and `sbs` on for a 3D launch (`SPEC.md` M41, ruling 80).
+        env.env.extend(crate::live_control::launch_env_with_mode(
             paths,
             &target_key,
             &recipe.depth,
+            true,
+            true,
         ));
         Ok(env)
     };
@@ -441,17 +456,92 @@ pub fn run_with_glasses<T>(
         env,
         glasses,
         settings.as_ref().map_err(Clone::clone),
-        recipe.as_ref().map(Option::as_ref).map_err(Clone::clone),
+        effective_recipe
+            .as_ref()
+            .map(Option::as_ref)
+            .map_err(Clone::clone),
         &mut route,
         pid,
     );
+    let mut standby_route_id: Option<String> = None;
     if launch.record.mode == RunMode::Flat {
         if let Ok(id) = appid(env) {
-            let _ = crate::undo::undo_route_changes(&paths.data, &StoreKey::Steam(id));
+            let switch_on = settings.as_ref().is_ok_and(|s| s.game_on(id));
+            let standby_candidate = if switch_on
+                && glasses != GlassesState::ThreeD
+                && (force_standby || crate::xreal_routing::standby_prearm_enabled(paths, glasses))
+                && !env.get("HOME").is_none_or(String::is_empty)
+            {
+                recipe
+                    .as_ref()
+                    .ok()
+                    .and_then(Option::as_ref)
+                    .filter(|rec| rec.safe == "yes" && (rec.status == "works-now" || force_standby))
+                    .and_then(|rec| {
+                        let handler = crate::injectors::find_route(rec.route_id.as_deref()?)?;
+                        handler
+                            .standby_env(&RouteEnv::default())
+                            .map(|_| (rec, handler))
+                    })
+            } else {
+                None
+            };
+
+            let mut prearmed = false;
+            if let Some((rec, handler)) = standby_candidate {
+                let target_key = StoreKey::Steam(id);
+                if let Ok(games) = STEAM_STORE.installed_games(paths) {
+                    if let Some(game) = games.into_iter().find(|g| g.key == target_key) {
+                        let rsettings = recipes::route_settings(&recipe_text);
+                        if recipes::check_route_settings(rec.route_id.as_deref(), &rsettings)
+                            .is_ok()
+                        {
+                            if let Ok(three_d_env) =
+                                ensure_applied(game, rec, &rsettings, paths, &mut *runner)
+                            {
+                                if let Some(mut sb_env) = handler.standby_env(&three_d_env) {
+                                    sb_env.env.extend(crate::live_control::launch_env_with_mode(
+                                        paths,
+                                        &target_key,
+                                        &rec.depth,
+                                        false,
+                                        false,
+                                    ));
+                                    if let Some(inherited) = env
+                                        .get("WINEDLLOVERRIDES")
+                                        .filter(|value| !value.is_empty())
+                                    {
+                                        for (key, value) in &mut sb_env.env {
+                                            if key == "WINEDLLOVERRIDES" {
+                                                *value = merge_dll_overrides(inherited, value);
+                                            }
+                                        }
+                                    }
+                                    launch.command = exec_spec_with(
+                                        &Plan::ThreeD {
+                                            route: handler.id().to_string(),
+                                        },
+                                        argv,
+                                        &sb_env,
+                                    );
+                                    standby_route_id = Some(handler.id().to_string());
+                                    prearmed = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !prearmed {
+                let _ = crate::undo::undo_route_changes(&paths.data, &StoreKey::Steam(id));
+            }
         }
     }
     if let Err(error) = save_record(paths, pid, &record_text(&launch)) {
         launch.message.push_str(&format!("; run record: {error}"));
+    }
+    if let Some(rid) = &standby_route_id {
+        note_run(paths, &launch, now, "standby", rid);
     }
     log_run(paths, &launch, now, &launch.message);
     let result = launcher(&launch);

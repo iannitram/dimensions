@@ -3,7 +3,8 @@
 //! `flat3d_inject` engine calls, I/O isolation, and zero hardcoded UI prose in `crates/app/src/`.
 
 use flat3d_app::{
-    engine, games_page, logs_page, setup_page, update, view_glasses, App, Effect, Message, Tab,
+    engine, gamepad, games_page, logs_page, setup_page, update, view_glasses, App, Effect, Message,
+    Tab,
 };
 use flat3d_inject::api::{DoctorCheck, DoctorReport, GameRow, GlassesState};
 use flat3d_inject::face::desktop;
@@ -12,6 +13,7 @@ use flat3d_inject::paths::EnginePaths;
 use flat3d_inject::recipes::StoreKey;
 use flat3d_inject::runs::{RunMode, RunRecord};
 use flat3d_inject::undo::{Journal, JournalEntry};
+use flat3d_inject::xreal_routing::{RelaunchTarget, TransitionOutcome};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -145,12 +147,30 @@ fn mid_game_glasses_transition_shows_m40_restart_notice_until_dismissed_or_stopp
     assert!(app.game_running);
     assert_eq!(app.glasses_notice, None);
 
-    // Glasses switch to normal mode mid-game -> M40 restart notice appears.
+    // Glasses switch to normal mode mid-game -> live transition + notice emitted, notification deferred to TransitionDone.
     let normal = sample_glasses_report(GlassesState::Normal, "1920x1080");
     let transition_effects = update(&mut app, Message::GlassesLoaded(Ok((normal, true))));
-    assert!(transition_effects
+    assert!(
+        transition_effects.contains(&Effect::HandleGlassesTransition {
+            next: GlassesState::Normal,
+            connector: Some("card0-DP-1".into()),
+            now: 0,
+        })
+    );
+    assert!(!transition_effects
         .iter()
-        .all(|e| matches!(e, Effect::Notify(_))));
+        .any(|e| matches!(e, Effect::Notify(_))));
+    let done_effects = update(
+        &mut app,
+        Message::TransitionDone(Ok(TransitionOutcome::NoAction)),
+    );
+    assert_eq!(
+        done_effects
+            .iter()
+            .filter(|e| matches!(e, Effect::Notify(_)))
+            .count(),
+        1
+    );
     assert_eq!(
         app.glasses_notice.as_deref(),
         Some(desktop::mid_game_mode_change_notice(GlassesState::Normal))
@@ -160,14 +180,31 @@ fn mid_game_glasses_transition_shows_m40_restart_notice_until_dismissed_or_stopp
     assert!(update(&mut app, Message::DismissGlassesNotice).is_empty());
     assert_eq!(app.glasses_notice, None);
 
-    // Unplugging mid-game also surfaces the M40 restart notice, and exiting the game clears it.
+    // Unplugging mid-game debounces for 3 ticks (> 1.87 s Xreal mode-switch drop) before dispatching unplug.
     let unplugged = sample_glasses_report(GlassesState::NotConnected, "no supported glasses");
     assert!(update(
         &mut app,
         Message::GlassesLoaded(Ok((unplugged.clone(), true)))
     )
-    .iter()
-    .all(|e| matches!(e, Effect::Notify(_))));
+    .is_empty());
+    assert!(update(
+        &mut app,
+        Message::GlassesLoaded(Ok((unplugged.clone(), true)))
+    )
+    .is_empty());
+    let unplug_effects = update(
+        &mut app,
+        Message::GlassesLoaded(Ok((unplugged.clone(), true))),
+    );
+    assert!(unplug_effects.contains(&Effect::HandleGlassesTransition {
+        next: GlassesState::NotConnected,
+        connector: None,
+        now: 0,
+    }));
+    let _ = update(
+        &mut app,
+        Message::TransitionDone(Ok(TransitionOutcome::NoAction)),
+    );
     assert_eq!(
         app.glasses_notice.as_deref(),
         Some(desktop::mid_game_mode_change_notice(
@@ -179,6 +216,66 @@ fn mid_game_glasses_transition_shows_m40_restart_notice_until_dismissed_or_stopp
     assert!(update(&mut app, Message::GlassesLoaded(Ok((unplugged, false)))).is_empty());
     assert!(!app.game_running);
     assert_eq!(app.glasses_notice, None);
+}
+
+#[test]
+fn brief_not_connected_drop_during_xreal_mode_switch_coalesces_into_direct_3d_transition() {
+    let mut app = App::default();
+    let normal = sample_glasses_report(GlassesState::Normal, "1920x1080");
+    assert!(update(&mut app, Message::GlassesLoaded(Ok((normal, true)))).is_empty());
+
+    // Two 1-Hz polls of NotConnected during Xreal One Pro 1.87 s DP re-enumeration must NOT fire unplug.
+    let drop_rep = sample_glasses_report(GlassesState::NotConnected, "re-enumerating");
+    assert!(update(
+        &mut app,
+        Message::GlassesLoaded(Ok((drop_rep.clone(), true)))
+    )
+    .is_empty());
+    assert!(update(&mut app, Message::GlassesLoaded(Ok((drop_rep, true)))).is_empty());
+    assert_eq!(app.glasses, Some(GlassesState::Normal));
+
+    // When 3840x1080 arrives on tick 3, it transitions directly from Normal -> ThreeD.
+    let three_d = sample_glasses_report(GlassesState::ThreeD, "3840x1080 @ 60 Hz");
+    let effects = update(&mut app, Message::GlassesLoaded(Ok((three_d, true))));
+    assert_eq!(
+        effects,
+        vec![Effect::HandleGlassesTransition {
+            next: GlassesState::ThreeD,
+            connector: Some("card0-DP-1".into()),
+            now: 0,
+        }]
+    );
+    assert_eq!(app.routing_in_flight, 1);
+
+    // NeedsRelaunchForFullSbs populates verified RelaunchTarget, and NavAction::Back clears both notice and target.
+    let done = update(
+        &mut app,
+        Message::TransitionDone(Ok(TransitionOutcome::NeedsRelaunchForFullSbs {
+            store_key: Some("steam:482400".into()),
+            appid: 482400,
+            pid: 9999,
+            start_ticks: 123456,
+            game_name: "System Shock".into(),
+        })),
+    );
+    assert_eq!(app.routing_in_flight, 0);
+    assert_eq!(
+        done.iter()
+            .filter(|e| matches!(e, Effect::Notify(_)))
+            .count(),
+        1
+    );
+    assert_eq!(
+        app.relaunch_target,
+        Some(RelaunchTarget {
+            store_key: "steam:482400".into(),
+            pid: 9999,
+            start_ticks: 123456,
+        })
+    );
+    assert!(update(&mut app, Message::Nav(gamepad::NavAction::Back)).is_empty());
+    assert_eq!(app.glasses_notice, None);
+    assert_eq!(app.relaunch_target, None);
 }
 
 #[test]
@@ -590,6 +687,92 @@ fn worker_stopped_routes_errors_to_matching_page_messages() {
         }),
         Message::LiveControlSaved(Err(ref msg)) if msg == desktop::WORKER_STOPPED
     ));
+}
+
+#[test]
+fn ruling_80_arming_hotswitch_and_relaunch_banner_work_end_to_end() {
+    use flat3d_inject::xreal_routing::{TransitionOutcome, XrealAutoPrefs};
+
+    let mut app = App {
+        active: Tab::Games,
+        now: 100,
+        ..App::default()
+    };
+    app.games.rows = vec![sample_game_row(482400, true)];
+
+    // 1. Arming a game updates both GamesState and GlassesPageState and persists XrealAutoPrefs.
+    let arm_effects = update(
+        &mut app,
+        Message::Games(games_page::Msg::ToggleArm("steam:482400".into())),
+    );
+    assert_eq!(
+        arm_effects,
+        vec![Effect::SaveAutoPrefs(XrealAutoPrefs {
+            auto_route_display: true,
+            auto_launch_on_sbs: true,
+            armed_store_key: Some("steam:482400".into()),
+        })]
+    );
+    assert_eq!(
+        app.glasses_page.armed_game_name.as_deref(),
+        Some("Game 482400")
+    );
+
+    // 2. Unhooked running game on Full-SBS transition surfaces the 1-click Relaunch in 3D target.
+    let _ = update(
+        &mut app,
+        Message::TransitionDone(Ok(TransitionOutcome::NeedsRelaunchForFullSbs {
+            store_key: Some("steam:482400".into()),
+            appid: 482400,
+            pid: 4321,
+            start_ticks: 98765,
+            game_name: "Game 482400".into(),
+        })),
+    );
+    assert_eq!(
+        app.relaunch_target,
+        Some(RelaunchTarget {
+            store_key: "steam:482400".into(),
+            pid: 4321,
+            start_ticks: 98765,
+        })
+    );
+    let _ = view_glasses(&app);
+
+    let relaunch_effects = update(&mut app, Message::RelaunchIn3dPressed);
+    assert_eq!(
+        relaunch_effects,
+        vec![Effect::RelaunchIn3d {
+            target: RelaunchTarget {
+                store_key: "steam:482400".into(),
+                pid: 4321,
+                start_ticks: 98765,
+            },
+            now: 100,
+        }]
+    );
+    assert!(app.relaunch_target.is_none());
+
+    // 3. Standby pre-armed live hot-switch outcome updates notice, active_3d_store_key, and route watch.
+    let hot_effects = update(
+        &mut app,
+        Message::TransitionDone(Ok(TransitionOutcome::HotSwitchedToFullSbs {
+            store_key: "steam:482400".into(),
+            game_name: "Game 482400".into(),
+            output_name: "DP-1".into(),
+        })),
+    );
+    assert_eq!(
+        app.games.active_3d_store_key.as_deref(),
+        Some("steam:482400")
+    );
+    assert!(hot_effects.contains(&Effect::LoadRows {
+        filter: "all".into()
+    }));
+    assert!(app
+        .glasses_notice
+        .as_deref()
+        .is_some_and(|s| s.contains("Full-SBS 3D")));
 }
 
 #[test]

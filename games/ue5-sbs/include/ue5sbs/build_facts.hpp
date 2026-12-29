@@ -11,7 +11,9 @@
 namespace ue5sbs::facts {
 
 // IStereoRendering vtable slots in UE 5.2 - 5.4 (20-slot FFakeStereoRenderingDevice vtable).
-inline constexpr std::size_t kSlotAdjustViewRect = 8;               // byte offset 0x40
+inline constexpr std::size_t kSlotIsStereoEnabled = 1;               // byte offset 0x08
+inline constexpr std::size_t kSlotIsStereoEnabledOnNextFrame = 2;    // byte offset 0x10
+inline constexpr std::size_t kSlotAdjustViewRect = 8;                // byte offset 0x40
 inline constexpr std::size_t kSlotCalculateStereoViewOffset = 11;   // byte offset 0x58
 inline constexpr std::size_t kSlotGetStereoProjectionMatrix = 12;   // byte offset 0x60
 inline constexpr std::size_t kMinVtableSlots = 18;

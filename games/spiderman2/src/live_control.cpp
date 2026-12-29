@@ -38,6 +38,7 @@ float g_base_ipd_mm = 64.0f;
 
 std::atomic<float> g_effective_ipd_m{0.064f};
 std::atomic<bool> g_force_2d{false};
+std::atomic<bool> g_sbs_wanted{true};
 std::atomic<std::uint64_t> g_applied_seq{0};
 std::atomic<bool> g_applied_record{false};
 std::atomic<std::uint64_t> g_last_poll_ms{0};
@@ -128,6 +129,7 @@ bool parse_record(std::string_view text, ControlState& out) noexcept {
 void apply_state(const ControlState& st) noexcept {
     const bool want_2d = !st.stereo_3d || !st.sbs;
     g_force_2d.store(want_2d, std::memory_order_release);
+    g_sbs_wanted.store(st.sbs, std::memory_order_release);
     if (!st.sbs && !g_sbs_restart_logged.exchange(true, std::memory_order_acq_rel)) {
         Logger::instance().write("[flat3d-sm2] live: sbs=0 requested (showing 2D centre view; full flat swapchain requires restart per M40)");
     }
@@ -169,11 +171,13 @@ void init_from_environment(float base_ipd_mm) noexcept {
     init_st.depth = launch_depth;
     init_st.header_ok = true;
     apply_state(init_st);
+    poll();
 
     Logger::instance().write(
-        "[flat3d-sm2] live: control=%d saved_depth=%u effective_ipd_mm=%.1f (M41)",
+        "[flat3d-sm2] live: control=%d saved_depth=%u sbs=%d effective_ipd_mm=%.1f (M41)",
         g_path_valid ? 1 : 0,
         launch_depth,
+        g_sbs_wanted.load(std::memory_order_acquire) ? 1 : 0,
         static_cast<double>(g_effective_ipd_m.load(std::memory_order_acquire) * 1000.0f));
 }
 
@@ -225,6 +229,10 @@ float effective_ipd_metres() noexcept {
 
 bool force_2d() noexcept {
     return g_force_2d.load(std::memory_order_acquire);
+}
+
+bool sbs_wanted() noexcept {
+    return g_sbs_wanted.load(std::memory_order_acquire);
 }
 
 } // namespace sm2sbs::live

@@ -1235,7 +1235,8 @@ HRESULT STDMETHODCALLTYPE hk_create_swapchain_hwnd(
     IDXGIOutput* pRestrictToOutput,
     IDXGISwapChain1** ppSwapChain) noexcept {
     UINT target_w = g_cfg.sbs_width, target_h = g_cfg.sbs_height;
-    if (!t_bypass_window_spoof && pDesc && hWnd && sbs_monitor_size_for_hwnd(hWnd, target_w, target_h) &&
+    if (!t_bypass_window_spoof && sm2sbs::live::sbs_wanted() && pDesc && hWnd &&
+        sbs_monitor_size_for_hwnd(hWnd, target_w, target_h) &&
         (pDesc->Width == g_cfg.eye_width || pDesc->Width == 0) &&
         (pDesc->Height == g_cfg.eye_height || pDesc->Height == 0)) {
         DXGI_SWAP_CHAIN_DESC1 widened = *pDesc;
@@ -1271,7 +1272,7 @@ HRESULT STDMETHODCALLTYPE hk_resize_buffers(
     g_ui_is_root = false;
     ReleaseSRWLockExclusive(&g_gpu_lock);
 
-    if (!t_bypass_window_spoof && swap &&
+    if (!t_bypass_window_spoof && sm2sbs::live::sbs_wanted() && swap &&
         (Width == g_cfg.eye_width || Width == 0) &&
         (Height == g_cfg.eye_height || Height == 0)) {
         DXGI_SWAP_CHAIN_DESC sd{};
@@ -1331,6 +1332,28 @@ void ensure_borderless_sbs_window(HWND hwnd) noexcept {
     }
     int mon_w = mi.rcMonitor.right - mi.rcMonitor.left;
     int mon_h = mi.rcMonitor.bottom - mi.rcMonitor.top;
+    if (!sm2sbs::live::sbs_wanted()) {
+        int flat_w = is_sbs_monitor_dims(mon_w, mon_h) ? static_cast<int>(g_cfg.eye_width) : mon_w;
+        int flat_h = is_sbs_monitor_dims(mon_w, mon_h) ? static_cast<int>(g_cfg.eye_height) : mon_h;
+        if (flat_w <= 0 || flat_h <= 0) return;
+        RECT cr{}, wr{};
+        GetClientRect(hwnd, &cr);
+        if ((cr.right - cr.left) == flat_w && (cr.bottom - cr.top) == flat_h &&
+            GetWindowRect(hwnd, &wr) &&
+            wr.left == mi.rcMonitor.left && wr.top == mi.rcMonitor.top) {
+            return;
+        }
+        const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        if ((style & (WS_CAPTION | WS_THICKFRAME)) != 0) {
+            const LONG_PTR borderless =
+                (style & ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU)) |
+                static_cast<LONG_PTR>(WS_POPUP);
+            SetWindowLongPtrW(hwnd, GWL_STYLE, borderless);
+        }
+        SetWindowPos(hwnd, nullptr, mi.rcMonitor.left, mi.rcMonitor.top, flat_w, flat_h,
+                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        return;
+    }
     if (!is_sbs_monitor_dims(mon_w, mon_h)) {
         // The game keeps the display it last ran on (its "Displaying on monitor" setting), so a
         // run made while the glasses were off puts the next run on the laptop panel. Move the
@@ -1390,13 +1413,16 @@ LRESULT CALLBACK sbs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) noexcept
             lp = MAKELPARAM(static_cast<WORD>(g_cfg.eye_width), static_cast<WORD>(g_cfg.eye_height));
         }
     } else if (msg >= WM_MOUSEMOVE && msg <= WM_MBUTTONDBLCLK) {
-        const int eye_w = static_cast<int>(g_cfg.eye_width);
-        const int sbs_w = static_cast<int>(g_cfg.sbs_width);
-        const int x = static_cast<short>(LOWORD(lp));
-        const int y = static_cast<short>(HIWORD(lp));
-        if (eye_w > 0 && sbs_w > eye_w && x >= 0) {
-            const int remapped_x = static_cast<int>((static_cast<int64_t>(x % eye_w) * sbs_w) / eye_w);
-            lp = MAKELPARAM(remapped_x, y);
+        if (g_bb_full_sbs.load(std::memory_order_relaxed)) {
+            const int eye_w = static_cast<int>(g_cfg.eye_width);
+            const int sbs_w = static_cast<int>(g_cfg.sbs_width);
+            const int x = static_cast<short>(LOWORD(lp));
+            const int y = static_cast<short>(HIWORD(lp));
+            if (eye_w > 0 && sbs_w > eye_w && x >= 0) {
+                const int remapped_x =
+                    static_cast<int>((static_cast<int64_t>(x % eye_w) * sbs_w) / eye_w);
+                lp = MAKELPARAM(remapped_x, y);
+            }
         }
     }
     return CallWindowProcW(g_prev_wndproc, hwnd, msg, wp, lp);
@@ -2033,8 +2059,12 @@ HRESULT STDMETHODCALLTYPE hk_present(IDXGISwapChain* swap, UINT sync_interval, U
         ~PresentScope() noexcept { flag = false; }
     } scope{(t_in_present = true, t_in_present)};
 
-    attach_window_spoof(swap);
+    const bool prev_sbs = sm2sbs::live::sbs_wanted();
     sm2sbs::live::poll();
+    attach_window_spoof(swap);
+    if (sm2sbs::live::sbs_wanted() != prev_sbs && g_hwnd && g_msg_widen) {
+        PostMessageW(g_hwnd, g_msg_widen, 0, 0);
+    }
 
     const bool toggle_down = (GetAsyncKeyState(VK_F8) < 0) || is_gamepad_2d_combo_down();
     const bool prev_toggle = g_prev_toggle_down.exchange(toggle_down, std::memory_order_relaxed);

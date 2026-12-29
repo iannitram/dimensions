@@ -92,14 +92,20 @@ struct ProjectionEdit {
 //     shifted by -ipd/2 along +Y, a point straight ahead at the convergence distance then
 //     projects to the centre of both eyes. Units cancel, so metres are used directly.
 inline ProjectionEdit EditProjection(double* m, int eye_sign, double game_fov_deg,
-                                     double ipd_mm, double convergence_m) noexcept {
+                                     double ipd_mm, double convergence_m,
+                                     double eye_aspect_override = 0.0) noexcept {
     ProjectionEdit out{m[0], m[5], m[8], false};
-    if (IsUsableGameFov(game_fov_deg) && m[0] != 0.0) {
-        const double aspect_w_over_h = m[5] / m[0];
-        const double m00 = 1.0 / std::tan(0.5 * game_fov_deg * kPi / 180.0);
-        m[0] = m00;
-        m[5] = m00 * aspect_w_over_h;
-        out.fov_applied = true;
+    if (m[0] != 0.0) {
+        const double aspect_w_over_h =
+            (eye_aspect_override > 0.0) ? eye_aspect_override : (m[5] / m[0]);
+        if (IsUsableGameFov(game_fov_deg)) {
+            const double m00 = 1.0 / std::tan(0.5 * game_fov_deg * kPi / 180.0);
+            m[0] = m00;
+            m[5] = m00 * aspect_w_over_h;
+            out.fov_applied = true;
+        } else if (eye_aspect_override > 0.0) {
+            m[5] = m[0] * aspect_w_over_h;
+        }
     }
     if (convergence_m > 0.0) {
         m[8] = eye_sign * m[0] * (0.5 * ipd_mm / 1000.0) / convergence_m;

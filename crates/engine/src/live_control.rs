@@ -267,6 +267,41 @@ pub fn launch_env(
     ]
 }
 
+/// Like [`launch_env`], while explicitly setting initial `stereo_3d` and `sbs` flags on the
+/// persisted record (preserving the user's saved `depth`) so a 3D launch starts in Full-SBS and a
+/// 2D-standby launch starts flat (`stereo_3d = false, sbs = false`, ruling 80).
+pub fn launch_env_with_mode(
+    paths: &EnginePaths,
+    key: &StoreKey,
+    range: &DepthRange,
+    stereo_3d: bool,
+    sbs: bool,
+) -> Vec<(String, String)> {
+    let path = record_path(&paths.live_dir(), key);
+    let existed = path.exists();
+    let mut record = read_or(&path, range);
+    let mut dirty = !existed;
+    if record.stereo_3d != stereo_3d {
+        record.set_stereo_3d(stereo_3d);
+        dirty = true;
+    }
+    if record.sbs != sbs {
+        record.set_sbs(sbs);
+        dirty = true;
+    }
+    if dirty {
+        let _ = write(&path, &record);
+    }
+    let control_path = match key {
+        StoreKey::Native(_) => path.to_string_lossy().into_owned(),
+        StoreKey::Steam(_) | StoreKey::Epic(_) => wine_path(&path),
+    };
+    vec![
+        (LIVE_CONTROL_ENV.to_string(), control_path),
+        (LIVE_DEPTH_ENV.to_string(), record.depth.to_string()),
+    ]
+}
+
 /// Projects an internal [`LiveControl`] into the wire-level [`api::LiveControlState`] DTO.
 fn state_of(key: &StoreKey, record: &LiveControl) -> api::LiveControlState {
     api::LiveControlState {

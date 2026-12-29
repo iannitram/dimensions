@@ -29,6 +29,9 @@ bool ResolvePatternsForProfile(const facts::GameProfile* profile);
 // Attempts data-only vtable takeover on `GEngine->StereoRenderingDevice` once UE4 initializes it.
 void TryPatchStereoDevice();
 
+// True when M41 live control currently requests Full-SBS output (`sbs == 1` and not F9-bypassed).
+bool IsLiveSbsWanted();
+
 // Worker loop polling M41 `FLAT3D_LIVE_CONTROL`, `F8`/`F9` hotkeys, and stereo device readiness.
 void RunStereoWorker(const Config& config);
 

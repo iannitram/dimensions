@@ -275,6 +275,10 @@ impl RouteHandler for Ue5SbsRoute {
         )?;
         Ok((journal, ue5_sbs_route_env(parsed.rhi)))
     }
+
+    fn standby_env(&self, three_d_env: &RouteEnv) -> Option<RouteEnv> {
+        Some(crate::injectors::standby_1080p_env(three_d_env))
+    }
 }
 
 /// Constructs the launch-time [`RouteEnv`] for `route: ue5-sbs` under Proton.

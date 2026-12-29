@@ -17,5 +17,6 @@ void OnFactoryCreated(void* factory);
 void GetSwapchainSize(std::uint32_t* out_width, std::uint32_t* out_height);
 std::uint64_t GetRealPresentCount();
 bool IsFullSbsSwapchainActive();
+bool IsLiveSbsWanted();
 
 }  // namespace mafia
