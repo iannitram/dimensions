@@ -144,9 +144,10 @@ pub trait RouteHandler: Sync {
 }
 
 /// Converts a 3D [`RouteEnv`] into a `1920x1080` 2D-standby [`RouteEnv`] by rewriting any
-/// `-ResX=3840` startup flag to `-ResX=1920` while keeping DLL overrides and `-emulatestereo`.
+/// `-ResX=3840` startup flag to `-ResX=1920` (and appending `-noborder` alongside `-windowed`)
+/// while keeping DLL overrides and `-emulatestereo`.
 pub fn standby_1080p_env(three_d_env: &RouteEnv) -> RouteEnv {
-    let args = three_d_env
+    let mut args: Vec<String> = three_d_env
         .args
         .iter()
         .map(|arg| {
@@ -157,6 +158,9 @@ pub fn standby_1080p_env(three_d_env: &RouteEnv) -> RouteEnv {
             }
         })
         .collect();
+    if args.iter().any(|a| a == "-windowed") && !args.iter().any(|a| a == "-noborder") {
+        args.push("-noborder".to_string());
+    }
     RouteEnv {
         env: three_d_env.env.clone(),
         unset: three_d_env.unset.clone(),

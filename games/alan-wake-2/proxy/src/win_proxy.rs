@@ -2093,13 +2093,33 @@ unsafe fn sync_aw2_window_to_live_sbs(desc: &DxgiSwapChainDesc, frame: u64) {
             SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
         );
     } else {
+        type AdjustWindowRectExFn = unsafe extern "system" fn(*mut WinRect, u32, i32, u32) -> i32;
+        const GWL_EXSTYLE: i32 = -20;
+        let mut outer = WinRect {
+            left: mon_x,
+            top: mon_y,
+            right: mon_x.saturating_add(target_w),
+            bottom: mon_y.saturating_add(target_h),
+        };
+        if let (Some(p_gwl), Some(p_adj)) = (
+            GetProcAddress(user32, c"GetWindowLongPtrW".as_ptr().cast::<u8>()),
+            GetProcAddress(user32, c"AdjustWindowRectEx".as_ptr().cast::<u8>()),
+        ) {
+            let get_style: GetWindowLongPtrWFn = std::mem::transmute(p_gwl);
+            let adjust_rect: AdjustWindowRectExFn = std::mem::transmute(p_adj);
+            let style = get_style(hwnd, GWL_STYLE);
+            if (style & (WS_CAPTION | WS_THICKFRAME)) != 0 {
+                let ex_style = get_style(hwnd, GWL_EXSTYLE);
+                let _ = adjust_rect(&mut outer, style as u32, 0, ex_style as u32);
+            }
+        }
         let _ = set_window_pos(
             hwnd,
             ptr::null_mut(),
-            mon_x,
-            mon_y,
-            target_w,
-            target_h,
+            outer.left,
+            outer.top,
+            outer.right.saturating_sub(outer.left),
+            outer.bottom.saturating_sub(outer.top),
             SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
         );
     }

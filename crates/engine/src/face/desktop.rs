@@ -235,10 +235,17 @@ pub fn format_armed_pill(game_name: &str) -> String {
 
 /// Formats the confirmation note shown after launching or relaunching a game from the app.
 pub fn format_launch_started(game_name: &str, three_d: bool) -> String {
+    format_app_launch_started(game_name, three_d, !three_d)
+}
+
+/// Formats the confirmation note distinguishing Full-SBS 3D, pre-armed 2D standby, and plain flat 2D launches.
+pub fn format_app_launch_started(game_name: &str, three_d: bool, standby: bool) -> String {
     if three_d {
         format!("Launching {game_name} in Full-SBS 3D (3840x1080)…")
-    } else {
+    } else if standby {
         format!("Launching {game_name} in flat 2D standby (ready for live Full-SBS switch)…")
+    } else {
+        format!("Launching {game_name} in flat 2D mode…")
     }
 }
 

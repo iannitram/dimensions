@@ -167,9 +167,14 @@ fn quote_split(options: &str) -> Vec<&str> {
 }
 
 /// Returns `true` if `word` is either bare `"flat3d-run"` or a slash-delimited path ending in
-/// `"/flat3d-run"` (such as `"~/.local/bin/flat3d-run"`).
+/// `"/flat3d-run"` (such as `"~/.local/bin/flat3d-run"`, optionally wrapped in quotes).
 fn is_wrapper(word: &str) -> bool {
-    word.rsplit('/').next() == Some(WRAPPER)
+    let unquoted = word
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| word.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+        .unwrap_or(word);
+    unquoted.rsplit('/').next() == Some(WRAPPER)
 }
 
 /// Returns `true` if `word` has POSIX shell environment-assignment syntax (`NAME=value`, where

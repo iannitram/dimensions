@@ -652,7 +652,15 @@ void SyncWindowToLiveSbs(IDXGISwapChain* sc) {
         SetWindowPos(hwnd, nullptr, mon_x, mon_y, target_w, target_h,
                      SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     } else {
-        SetWindowPos(hwnd, nullptr, mon_x, mon_y, target_w, target_h,
+        RECT outer{mon_x, mon_y, mon_x + target_w, mon_y + target_h};
+        const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        if ((style & (WS_CAPTION | WS_THICKFRAME)) != 0) {
+            const LONG_PTR ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            AdjustWindowRectEx(&outer, static_cast<DWORD>(style), FALSE,
+                               static_cast<DWORD>(ex_style));
+        }
+        SetWindowPos(hwnd, nullptr, outer.left, outer.top, outer.right - outer.left,
+                     outer.bottom - outer.top,
                      SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
     }
     if (g_log) {

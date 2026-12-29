@@ -201,6 +201,10 @@ fn mid_game_glasses_transition_shows_m40_restart_notice_until_dismissed_or_stopp
         connector: None,
         now: 0,
     }));
+    let _ = update(
+        &mut app,
+        Message::TransitionDone(Ok(TransitionOutcome::NoAction)),
+    );
     assert_eq!(
         app.glasses_notice.as_deref(),
         Some(desktop::mid_game_mode_change_notice(
@@ -241,7 +245,7 @@ fn brief_not_connected_drop_during_xreal_mode_switch_coalesces_into_direct_3d_tr
             now: 0,
         }]
     );
-    assert!(app.routing_in_flight);
+    assert_eq!(app.routing_in_flight, 1);
 
     // NeedsRelaunchForFullSbs populates verified RelaunchTarget, and NavAction::Back clears both notice and target.
     let done = update(
@@ -254,7 +258,7 @@ fn brief_not_connected_drop_during_xreal_mode_switch_coalesces_into_direct_3d_tr
             game_name: "System Shock".into(),
         })),
     );
-    assert!(!app.routing_in_flight);
+    assert_eq!(app.routing_in_flight, 0);
     assert_eq!(
         done.iter()
             .filter(|e| matches!(e, Effect::Notify(_)))

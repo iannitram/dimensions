@@ -171,7 +171,12 @@ class AltersStereoTests(unittest.TestCase):
         self.assertIsNotNone(m)
         entry = " ".join(f"{int(x, 16):02X}" for x in re.findall(r"0x[0-9A-Fa-f]{2}", m.group(1)))
         self.assertEqual(entry, "40 55 56 57 41 54 41 56 41 57 48 8D AC 24 18 F4 FF FF")
-        self.assertIn(entry, HOOKS_DOC.read_text(encoding="utf-8"))
+        doc_raw = HOOKS_DOC.read_text(encoding="utf-8")
+        self.assertIn(entry, doc_raw)
+        self.assertIn("IsStereoEnabled", doc_raw)
+        self.assertIn("IsStereoEnabledOnNextFrame", doc_raw)
+        self.assertIn("IsKnownStereoEnabledStub(g_text, vtable[1])", src)
+        self.assertIn("IsKnownStereoEnabledStub(g_text, vtable[2])", src)
 
     def test_no_absolute_image_addresses(self) -> None:
         for path in [*(ALTERS_DIR / "include").rglob("*.hpp"), *(ALTERS_DIR / "src").rglob("*.cpp")]:

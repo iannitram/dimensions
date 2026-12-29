@@ -345,6 +345,13 @@ pub fn perform_at(p: &EnginePaths, effect: Effect) -> Message {
             Message::Noop
         }
         Effect::LoadAutoPrefs => Message::AutoPrefsLoaded(load_or_init_auto_prefs(p)),
+        Effect::SyncActive3d => {
+            let active = glasses::detect_in_paths(p)
+                .ok()
+                .filter(|r| r.state == flat3d_inject::api::GlassesState::ThreeD)
+                .and_then(|_| xreal_routing::active_3d_store_key(p));
+            Message::Active3dSynced(active)
+        }
         Effect::SaveAutoPrefs(prefs) => {
             Message::AutoPrefsSaved(xreal_routing::save_auto_prefs(p, &prefs))
         }
@@ -381,14 +388,19 @@ pub fn perform_at(p: &EnginePaths, effect: Effect) -> Message {
             now,
         } => {
             let mut runner = exec::SystemRunner;
-            let result = match xreal_routing::parse_store_key(&store_key) {
+            let (standby, result) = match xreal_routing::parse_store_key(&store_key) {
                 Some(key) => {
-                    xreal_routing::launch_game_in_mode(p, &mut runner, &key, force_3d, now)
+                    let sb = !force_3d && xreal_routing::can_launch_in_standby(p, &key);
+                    (
+                        sb,
+                        xreal_routing::launch_game_in_mode(p, &mut runner, &key, force_3d, now),
+                    )
                 }
-                None => Err(store_key),
+                None => (false, Err(store_key)),
             };
             Message::GameLaunched {
                 three_d: force_3d,
+                standby,
                 result,
             }
         }
@@ -407,6 +419,7 @@ pub fn perform_at(p: &EnginePaths, effect: Effect) -> Message {
             };
             Message::GameLaunched {
                 three_d: true,
+                standby: false,
                 result,
             }
         }
@@ -444,13 +457,16 @@ fn error_message(effect: &Effect, text: String) -> Message {
         Effect::HandleGlassesTransition { .. } => Message::TransitionDone(Err(text)),
         Effect::LaunchGame { force_3d, .. } => Message::GameLaunched {
             three_d: *force_3d,
+            standby: false,
             result: Err(text),
         },
         Effect::RelaunchIn3d { .. } => Message::GameLaunched {
             three_d: true,
+            standby: false,
             result: Err(text),
         },
         Effect::RouteActiveWindow { .. } => Message::RouteWindowDone,
+        Effect::SyncActive3d => Message::Active3dSynced(None),
         Effect::ApplyHostCommand(_) | Effect::OpenUrl(_) | Effect::Notify(_) | Effect::Copy(_) => {
             Message::Noop
         }

@@ -218,24 +218,15 @@ pub fn app_heartbeat_alive(paths: &EnginePaths) -> bool {
 /// Decides whether `flat3d-run` should pre-arm a standby-capable stereo hook during a flat launch.
 ///
 /// Never pre-arms when `glasses == GlassesState::ThreeD` (which either launches directly in 3D or
-/// intentionally stays flat). Pre-arms when:
-/// - Xreals are connected in flat `Normal` (`1920x1080`) mode (unless `auto_route_display` was
-///   explicitly turned off in `xreal-auto.json`), OR
-/// - Xreals are `NotConnected` while `flat3d-app` is actively open (`app_heartbeat_alive`) with
-///   `auto_route_display == true`.
+/// intentionally stays flat), or when `flat3d-app` is closed / running in SteamOS Game Mode
+/// (`!app_heartbeat_alive`). Pre-arms only while `flat3d-app` is open with
+/// `auto_route_display == true`.
 pub fn standby_prearm_enabled(paths: &EnginePaths, glasses: GlassesState) -> bool {
     if glasses == GlassesState::ThreeD {
         return false;
     }
     let prefs = load_auto_prefs(paths);
-    if !prefs.auto_route_display {
-        return false;
-    }
-    match glasses {
-        GlassesState::Normal => true,
-        GlassesState::NotConnected => app_heartbeat_alive(paths),
-        GlassesState::ThreeD => false,
-    }
+    prefs.auto_route_display && app_heartbeat_alive(paths)
 }
 
 fn force_token_path(paths: &EnginePaths, store_key: &StoreKey) -> PathBuf {
@@ -465,17 +456,21 @@ pub fn select_target_output(
             .or_else(|| active.first())
             .map(|o| (*o).clone()),
         GlassesState::Normal | GlassesState::ThreeD => {
-            if let Some(conn) = drm_connector {
-                let wanted = drm_connector_to_output_name(conn);
-                if let Some(exact) = active.iter().find(|o| o.name.eq_ignore_ascii_case(wanted)) {
-                    return Some((*exact).clone());
-                }
-            }
             let desired_pixels = if glasses == GlassesState::ThreeD {
                 (3840, 1080)
             } else {
                 (1920, 1080)
             };
+            if let Some(conn) = drm_connector {
+                let wanted = drm_connector_to_output_name(conn);
+                if let Some(exact) = active.iter().find(|o| o.name.eq_ignore_ascii_case(wanted)) {
+                    return Some((*exact).clone());
+                }
+                return active
+                    .iter()
+                    .find(|o| !is_internal_panel(&o.name) && o.mode_pixels == desired_pixels)
+                    .map(|o| (*o).clone());
+            }
             active
                 .iter()
                 .find(|o| !is_internal_panel(&o.name) && o.mode_pixels == desired_pixels)
@@ -902,7 +897,7 @@ pub fn build_kwin_move_script(output_name: &str, appid: u32, pids: &[u32]) -> St
     var matched = [];
     for (var j = 0; j < wins.length; ++j) {{
         var w = wins[j];
-        if (!w || w.specialWindow || w.desktopWindow || w.dock) {{ continue; }}
+        if (!w || w.specialWindow || w.desktopWindow || w.dock || w.hidden || w.minimized || !w.fullScreenable || w.width < 320 || w.height < 200) {{ continue; }}
         var rc = (w.resourceClass || "").toString().toLowerCase();
         var rn = (w.resourceName || "").toString().toLowerCase();
         var cap = (w.caption || "").toString().toLowerCase();
@@ -1006,6 +1001,7 @@ fn route_window_to_display_locked(
     }
 
     // 1. KWin 6 Wayland window routing via unique per-invocation DBus script.
+    let mut kwin_routed = false;
     let seq = KWIN_SCRIPT_SEQ.fetch_add(1, Ordering::Relaxed);
     let my_pid = std::process::id();
     let script_path = paths
@@ -1028,7 +1024,7 @@ fn route_window_to_display_locked(
         );
         if loaded.success {
             if let Ok(script_id) = loaded.stdout.trim().parse::<u32>() {
-                let _ = run_compositor_cmd(
+                let ran = run_compositor_cmd(
                     runner,
                     &[
                         qdbus.clone(),
@@ -1037,6 +1033,7 @@ fn route_window_to_display_locked(
                         "org.kde.kwin.Script.run".into(),
                     ],
                 );
+                kwin_routed = ran.success;
             }
             let _ = run_compositor_cmd(
                 runner,
@@ -1052,15 +1049,17 @@ fn route_window_to_display_locked(
         let _ = fs::remove_file(&script_path);
     }
 
-    // 2. Xwayland `xdotool --onlyvisible` sync on 1.0x-scaled Xreal outputs (`Normal` / `ThreeD`)
-    //    so Wine/Proton receives an immediate `ConfigureNotify` without resizing 1x1 helper windows
-    //    or feeding unscaled pixel sizes into a fractionally scaled `eDP-1` panel.
-    if glasses != GlassesState::NotConnected {
+    // 2. X11 / Xwayland `xdotool --onlyvisible` fallback only when KWin DBus scripting was
+    //    unavailable, resolving physical X11 `+X+Y` output coordinates via `xrandr --query` so
+    //    scaled internal panels (`eDP-1` at 1.5x/1.6x) never skew window offsets.
+    if !kwin_routed && glasses != GlassesState::NotConnected {
         let (target_w, target_h) = match glasses {
             GlassesState::ThreeD => (3840u32, 1080u32),
             GlassesState::Normal => (1920u32, 1080u32),
             GlassesState::NotConnected => (0, 0),
         };
+        let (x11_x, x11_y) =
+            resolve_xrandr_output_origin(runner, &target.name).unwrap_or(target.pos);
         let mut x11_windows: Vec<String> = Vec::new();
         if appid > 0 {
             let out = run_compositor_cmd(
@@ -1116,8 +1115,8 @@ fn route_window_to_display_locked(
                     "xdotool".into(),
                     "windowmove".into(),
                     wid.clone(),
-                    target.pos.0.to_string(),
-                    target.pos.1.to_string(),
+                    x11_x.to_string(),
+                    x11_y.to_string(),
                 ],
             );
             if target_w > 0 && target_h > 0 {
@@ -1136,6 +1135,39 @@ fn route_window_to_display_locked(
     }
 
     Ok(target.name)
+}
+
+fn resolve_xrandr_output_origin(
+    runner: &mut dyn CommandRunner,
+    output_name: &str,
+) -> Option<(i32, i32)> {
+    let out = run_compositor_cmd(runner, &["xrandr".into(), "--query".into()]);
+    if !out.success {
+        return None;
+    }
+    for line in out.stdout.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(name) = parts.next() else {
+            continue;
+        };
+        if !name.eq_ignore_ascii_case(output_name) {
+            continue;
+        }
+        if parts.next() != Some("connected") {
+            continue;
+        }
+        for tok in parts {
+            // Match `<W>x<H>+<X>+<Y>` (e.g. `3840x1080+2560+0`).
+            if let Some((_wh, xy)) = tok.split_once('+') {
+                if let Some((xs, ys)) = xy.split_once('+') {
+                    if let (Ok(x), Ok(y)) = (xs.parse::<i32>(), ys.parse::<i32>()) {
+                        return Some((x, y));
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 fn x11_window_is_main_surface(runner: &mut dyn CommandRunner, wid: &str) -> bool {
@@ -1197,6 +1229,13 @@ fn steam_client_running() -> bool {
     false
 }
 
+fn steam_wrapper_has_app_in_vdf(text: &str, appid: u32) -> bool {
+    crate::steam::launch_options_in_localconfig(text, appid)
+        .ok()
+        .flatten()
+        .is_some_and(|opts| crate::launch_options::has_wrapper(&opts))
+}
+
 fn steam_wrapper_already_in_localconfig(paths: &EnginePaths, appid: u32) -> bool {
     let steam_root = crate::steam::screenshots::default_steam_root(&paths.home);
     let userdata = steam_root.join("userdata");
@@ -1204,18 +1243,48 @@ fn steam_wrapper_already_in_localconfig(paths: &EnginePaths, appid: u32) -> bool
         return true;
     };
     let mut saw_config = false;
-    let app_token = format!("\"{appid}\"");
     for user in users.flatten() {
         let cfg = user.path().join("config").join("localconfig.vdf");
         if let Ok(text) = fs::read_to_string(&cfg) {
             saw_config = true;
-            if text.contains(&app_token) && crate::launch_options::has_wrapper(&text) {
+            if steam_wrapper_has_app_in_vdf(&text, appid) {
                 return true;
             }
         }
     }
     // In hermetic unit tests without `userdata/*/config/localconfig.vdf`, allow URI dispatch.
     !saw_config
+}
+
+/// Returns `true` iff launching `store_key` flat from `flat3d-app` will pre-arm a 2D standby hook.
+pub fn can_launch_in_standby(paths: &EnginePaths, store_key: &StoreKey) -> bool {
+    let StoreKey::Steam(appid) = store_key else {
+        return false;
+    };
+    let switches = crate::switches::read_settings(&paths.settings()).unwrap_or_default();
+    if !switches.game_on(*appid) {
+        return false;
+    }
+    let recipes_map = load_all_recipes(&paths.recipe_dirs);
+    let Some(rec) = recipes_map.get(store_key) else {
+        return false;
+    };
+    if rec.safe != "yes" {
+        return false;
+    }
+    rec.route_id
+        .as_deref()
+        .and_then(crate::injectors::find_route)
+        .and_then(|h| h.standby_env(&crate::injectors::RouteEnv::default()))
+        .is_some()
+}
+
+/// Returns the canonical store key of an active, hooked 3D game session when one is running.
+pub fn active_3d_store_key(paths: &EnginePaths) -> Option<String> {
+    detect_active_run(paths)
+        .filter(|r| !r.unhooked && (r.mode == RunMode::ThreeD || r.can_hot_switch))
+        .and_then(|r| r.store_key)
+        .map(|k| k.to_string())
 }
 
 fn resolve_native_executable(dir: &Path, slug: &str) -> Option<PathBuf> {
@@ -1255,6 +1324,23 @@ fn valid_env_name(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+fn preflight_steam_wrapper(
+    paths: &EnginePaths,
+    store_key: &StoreKey,
+    appid: u32,
+    game_name: &str,
+    require_wrapper_now: bool,
+) -> Result<(), String> {
+    let had_wrapper = steam_wrapper_already_in_localconfig(paths, appid);
+    let _ = STEAM_STORE.add_wrapper(paths, store_key);
+    if require_wrapper_now && !had_wrapper && steam_client_running() {
+        return Err(format!(
+            "Added flat3d-run to Steam launch options for {game_name}; restart Steam once (or sync in Game Mode) so Steam loads the launch wrapper."
+        ));
+    }
+    Ok(())
+}
+
 /// Launches `store_key` from Desktop Mode, pre-authorizing Full-SBS 3D when `force_3d` is `true`.
 pub fn launch_game_in_mode(
     paths: &EnginePaths,
@@ -1280,14 +1366,17 @@ pub fn launch_game_in_mode(
 
     match store_key {
         StoreKey::Steam(appid) => {
-            let had_wrapper = steam_wrapper_already_in_localconfig(paths, *appid);
-            let _ = STEAM_STORE.add_wrapper(paths, store_key);
-            if force_3d && !had_wrapper && steam_client_running() {
-                return Err(format!(
-                    "Added flat3d-run to Steam launch options for {game_name}; restart Steam once (or sync in Game Mode) so Steam loads the launch wrapper."
-                ));
+            let want_standby = !force_3d && can_launch_in_standby(paths, store_key);
+            preflight_steam_wrapper(
+                paths,
+                store_key,
+                *appid,
+                &game_name,
+                force_3d || want_standby,
+            )?;
+            if force_3d || want_standby {
+                let _ = write_force_launch_token(paths, store_key, force_3d, now_secs);
             }
-            let _ = write_force_launch_token(paths, store_key, force_3d, now_secs);
             let _ =
                 crate::live_control::set(paths, store_key, None, Some(force_3d), Some(force_3d));
             let uri = format!("steam://rungameid/{appid}");
@@ -1320,13 +1409,15 @@ pub fn launch_game_in_mode(
                 )
             })?;
 
-            // Pass env overrides and unsets via `/usr/bin/env` positional argv (zero shell string
-            // interpolation).
+            // Run from `installed.install_dir` and pass env overrides/unsets via `/usr/bin/env`
+            // positional argv (zero shell string interpolation).
             let mut argv: Vec<String> = vec![
                 "sh".into(),
                 "-c".into(),
-                "nohup \"$@\" </dev/null >/dev/null 2>&1 & printf '%s\\n' \"$!\"".into(),
+                "cd \"$1\" && shift && nohup \"$@\" </dev/null >/dev/null 2>&1 & printf '%s\\n' \"$!\""
+                    .into(),
                 "_".into(),
+                installed.install_dir.to_string_lossy().into_owned(),
                 "env".into(),
             ];
             if force_3d {
@@ -1408,6 +1499,9 @@ pub fn launch_game_in_mode(
 
 /// Gracefully stops the verified running unhooked game `pid` (waiting for its entire process tree
 /// to exit) and relaunches `store_key` in Full-SBS 3D.
+///
+/// Validates recipe safety, store support, and Steam `localconfig.vdf` wrapper readiness *before*
+/// signaling `pid` so a running game is never killed when relaunch would be refused (`SPEC.md` M40).
 pub fn relaunch_in_3d(
     paths: &EnginePaths,
     runner: &mut dyn CommandRunner,
@@ -1416,6 +1510,46 @@ pub fn relaunch_in_3d(
     expected_start_ticks: u64,
     now_secs: u64,
 ) -> Result<String, String> {
+    let recipes_map = load_all_recipes(&paths.recipe_dirs);
+    let recipe = recipes_map.get(store_key);
+    if let Some(rec) = recipe {
+        if rec.safe != "yes" {
+            return Err(format!(
+                "refused: {} is marked stereo-safe: {}",
+                rec.name, rec.safe
+            ));
+        }
+    }
+    let game_name = recipe
+        .map(|r| r.name.clone())
+        .or_else(|| lookup_installed_name(paths, Some(store_key)))
+        .unwrap_or_else(|| store_key.to_string());
+    match store_key {
+        StoreKey::Steam(appid) => {
+            preflight_steam_wrapper(paths, store_key, *appid, &game_name, true)?;
+        }
+        StoreKey::Native(slug) => {
+            let installed = NATIVE_STORE
+                .installed_games(paths)
+                .map_err(|e| format!("{}: {}", e.code, e.message))?
+                .into_iter()
+                .find(|g| g.key == *store_key)
+                .ok_or_else(|| format!("not-found: {game_name} is not installed"))?;
+            if resolve_native_executable(&installed.install_dir, slug).is_none() {
+                return Err(format!(
+                    "not-found: native executable for {game_name} not found in {}",
+                    installed.install_dir.display()
+                ));
+            }
+        }
+        StoreKey::Epic(_) => {
+            return Err(
+                "not-built: Epic SteamOS launcher direct launch is not built yet: #450 (WP-31)"
+                    .into(),
+            );
+        }
+    }
+
     let pid_matches = pid > 0
         && user_pid_alive(pid)
         && (expected_start_ticks == 0 || proc_start_ticks(pid) == Some(expected_start_ticks));
@@ -1474,10 +1608,10 @@ pub fn handle_glasses_transition(
                 .clone()
                 .unwrap_or_else(|| format!("App {}", run.appid));
             let mut hot_switched = false;
-            if run.can_hot_switch {
+            if run.can_hot_switch || (!run.unhooked && run.mode == RunMode::ThreeD) {
                 if let Some(key) = &run.store_key {
                     let _ = crate::live_control::set(paths, key, None, Some(false), Some(false));
-                    hot_switched = true;
+                    hot_switched = run.can_hot_switch;
                 }
             }
             let output_name =
@@ -1524,7 +1658,7 @@ pub fn handle_glasses_transition(
                         TransitionOutcome::NoAction
                     };
                 }
-                if run.can_hot_switch {
+                if run.can_hot_switch || (!run.unhooked && run.mode == RunMode::ThreeD) {
                     if let Some(key) = &run.store_key {
                         let _ = crate::live_control::set(paths, key, None, Some(true), Some(true));
                         return TransitionOutcome::HotSwitchedToFullSbs {
@@ -1534,8 +1668,21 @@ pub fn handle_glasses_transition(
                         };
                     }
                 }
+                let relaunch_key = run
+                    .store_key
+                    .as_ref()
+                    .filter(|k| match k {
+                        StoreKey::Steam(appid) => {
+                            let had = steam_wrapper_already_in_localconfig(paths, *appid);
+                            let _ = STEAM_STORE.add_wrapper(paths, k);
+                            had || !steam_client_running()
+                        }
+                        StoreKey::Native(_) => true,
+                        StoreKey::Epic(_) => false,
+                    })
+                    .map(ToString::to_string);
                 return TransitionOutcome::NeedsRelaunchForFullSbs {
-                    store_key: run.store_key.as_ref().map(ToString::to_string),
+                    store_key: relaunch_key,
                     appid: run.appid,
                     pid: run.pid,
                     start_ticks: run.start_ticks,
@@ -1577,10 +1724,10 @@ pub fn handle_glasses_transition(
                 .clone()
                 .unwrap_or_else(|| format!("App {}", run.appid));
             let mut hot_switched = false;
-            if run.can_hot_switch {
+            if run.can_hot_switch || (!run.unhooked && run.mode == RunMode::ThreeD) {
                 if let Some(key) = &run.store_key {
                     let _ = crate::live_control::set(paths, key, None, Some(false), Some(false));
-                    hot_switched = true;
+                    hot_switched = run.can_hot_switch;
                 }
             }
             let output_name = route_window_to_display_locked(paths, runner, next, None, Some(&run))
@@ -1701,12 +1848,109 @@ mod tests {
         save_auto_prefs(&paths, &XrealAutoPrefs::default()).unwrap();
 
         assert!(!standby_prearm_enabled(&paths, GlassesState::ThreeD));
-        assert!(standby_prearm_enabled(&paths, GlassesState::Normal));
+        assert!(!standby_prearm_enabled(&paths, GlassesState::Normal));
         assert!(!standby_prearm_enabled(&paths, GlassesState::NotConnected));
 
         touch_app_heartbeat(&paths);
+        assert!(standby_prearm_enabled(&paths, GlassesState::Normal));
         assert!(standby_prearm_enabled(&paths, GlassesState::NotConnected));
         assert!(!standby_prearm_enabled(&paths, GlassesState::ThreeD));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn steam_vdf_wrapper_detection_checks_target_app_only_and_handles_bare_flat3d_run() {
+        let vdf = r#""UserLocalConfigStore"
+{
+	"Software"
+	{
+		"Valve"
+		{
+			"Steam"
+			{
+				"apps"
+				{
+					"482400"
+					{
+						"LaunchOptions"		"flat3d-run %command%"
+					}
+					"870780"
+					{
+						"LaunchOptions"		"/opt/flat3d/bin/flat3d-run %command%"
+					}
+					"2138710"
+					{
+						"LaunchOptions"		"\"/opt/flat3d/bin/flat3d-run\" %command%"
+					}
+					"1915380"
+					{
+						"LastPlayed"		"1700000000"
+					}
+				}
+			}
+		}
+	}
+}
+"#;
+        assert!(steam_wrapper_has_app_in_vdf(vdf, 482400));
+        assert!(steam_wrapper_has_app_in_vdf(vdf, 870780));
+        assert!(steam_wrapper_has_app_in_vdf(vdf, 2138710));
+        assert!(!steam_wrapper_has_app_in_vdf(vdf, 1915380));
+    }
+
+    #[test]
+    fn active_3d_non_standby_route_hot_switches_without_false_relaunch_prompt() {
+        let root =
+            std::env::temp_dir().join(format!("flat3d-active3d-route-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("recipes")).unwrap();
+        fs::create_dir_all(root.join("home")).unwrap();
+        fs::create_dir_all(root.join("run")).unwrap();
+        fs::write(
+            root.join("recipes/870780-control.recipe"),
+            "name: Control\nstereo-status: works-now\nroute: geo11\nstereo-route: geo-11 sbs\nstereo-engine: northlight\nstereo-api: dx11\nstereo-mod: none\nstereo-free: yes\nstereo-safe: yes\nstereo-checked: 2026-12-12\ngeo11-fix: control-fix\ngeo11-exe: Control_DX11.exe\ngeo11-layout: sbs\n",
+        )
+        .unwrap();
+        let env = BTreeMap::from([
+            (
+                "HOME".into(),
+                root.join("home").to_string_lossy().into_owned(),
+            ),
+            (
+                "XDG_RUNTIME_DIR".into(),
+                root.join("run").to_string_lossy().into_owned(),
+            ),
+        ]);
+        let mut paths = EnginePaths::from_env(&env, 1000).unwrap();
+        paths.recipe_dirs = vec![root.join("recipes")];
+        let self_pid = std::process::id();
+        let rdir = paths.state_dir.join("runs");
+        fs::create_dir_all(&rdir).unwrap();
+        let rec = RunRecord {
+            appid: 870780,
+            pid: self_pid,
+            mode: RunMode::ThreeD,
+        };
+        fs::write(rdir.join(format!("run-{self_pid}.txt")), rec.to_text()).unwrap();
+
+        let mut runner = FakeRunner::new();
+        let outcome = handle_glasses_transition(
+            &paths,
+            &mut runner,
+            GlassesState::ThreeD,
+            Some("card0-DP-1"),
+            1000,
+        );
+        assert!(matches!(
+            outcome,
+            TransitionOutcome::HotSwitchedToFullSbs {
+                ref store_key,
+                ref game_name,
+                ..
+            } if store_key == "steam:870780" && game_name == "Control"
+        ));
+        assert_eq!(active_3d_store_key(&paths).as_deref(), Some("steam:870780"));
 
         let _ = fs::remove_dir_all(&root);
     }

@@ -115,8 +115,8 @@ pub struct App {
     pub relaunch_target: Option<RelaunchTarget>,
     /// Consecutive `NotConnected` 1 Hz polls observed after `Normal` or `ThreeD` (`< 3` debounces Xreal mode-switch drop).
     pub pending_unplug_ticks: u8,
-    /// `true` while an asynchronous `HandleGlassesTransition` or `RouteActiveWindow` worker is running.
-    pub routing_in_flight: bool,
+    /// Count of asynchronous `HandleGlassesTransition` / `RouteActiveWindow` workers currently running.
+    pub routing_in_flight: usize,
     /// Deferred `(previous_glasses, was_running)` notification awaiting `TransitionDone` so only one accurate alert fires.
     pub pending_transition_notify: Option<(Option<GlassesState>, bool)>,
     /// Store key most recently launched from the app (`Launch` or `Relaunch in 3D`).
@@ -154,7 +154,7 @@ impl Default for App {
             glasses_notice: None,
             relaunch_target: None,
             pending_unplug_ticks: 0,
-            routing_in_flight: false,
+            routing_in_flight: 0,
             pending_transition_notify: None,
             last_launch_store_key: None,
             route_watch_until: 0,
@@ -225,8 +225,10 @@ pub enum Message {
     TransitionDone(Result<TransitionOutcome, String>),
     /// Completion callback from launching or relaunching a game via the app.
     GameLaunched {
-        /// Whether the launch targeted Full-SBS 3D (`true`) or 2D standby (`false`).
+        /// Whether the launch targeted Full-SBS 3D (`true`) or flat (`false`).
         three_d: bool,
+        /// Whether a flat launch pre-armed a 2D standby stereo hook (`true`) vs plain flat (`false`).
+        standby: bool,
         /// Game title on success or formatted error string.
         result: Result<String, String>,
     },
@@ -234,6 +236,8 @@ pub enum Message {
     RelaunchIn3dPressed,
     /// Completion callback from [`Effect::RouteActiveWindow`].
     RouteWindowDone,
+    /// Completion callback from [`Effect::SyncActive3d`] carrying any live hooked 3D store key.
+    Active3dSynced(Option<String>),
     /// Completion callback from best-effort desktop notifications or host commands.
     Noop,
 }
@@ -304,6 +308,8 @@ pub enum Effect {
     OpenUrl(String),
     /// Load persisted Xreal display auto-routing & Full-SBS auto-launch preferences.
     LoadAutoPrefs,
+    /// Probe whether a hooked 3D game is already running on Full-SBS glasses at app startup.
+    SyncActive3d,
     /// Persist Xreal display auto-routing & Full-SBS auto-launch preferences.
     SaveAutoPrefs(XrealAutoPrefs),
     /// Execute Ruling 80 window routing / live hot-switch / armed auto-launch on a glasses change.
@@ -373,13 +379,14 @@ pub fn update(app: &mut App, message: Message) -> Vec<Effect> {
                 app.logs.loading = true;
                 effects.push(E::LoadLogs);
             }
-            if !app.routing_in_flight
+            if app.routing_in_flight == 0
+                && app.pending_unplug_ticks == 0
                 && now > 0
                 && now <= app.route_watch_until
                 && app.glasses_page.auto_prefs.auto_route_display
             {
                 if let Some(state) = app.glasses.filter(|s| *s != GlassesState::NotConnected) {
-                    app.routing_in_flight = true;
+                    app.routing_in_flight = app.routing_in_flight.saturating_add(1);
                     effects.push(E::RouteActiveWindow {
                         glasses: state,
                         connector: app.glasses_connector.clone(),
@@ -428,30 +435,26 @@ pub fn update(app: &mut App, message: Message) -> Vec<Effect> {
                 app.glasses_notice = None;
                 app.relaunch_target = None;
                 app.games.active_3d_store_key = None;
-            } else if running && transitioned {
-                app.glasses_notice =
-                    Some(desktop::mid_game_mode_change_notice(report.state).to_string());
-                if report.state != GlassesState::ThreeD {
-                    app.relaunch_target = None;
-                }
+            } else if running && transitioned && report.state != GlassesState::ThreeD {
+                app.relaunch_target = None;
             }
 
             let mut effects = Vec::new();
             if transitioned {
-                app.routing_in_flight = true;
+                app.routing_in_flight = app.routing_in_flight.saturating_add(1);
                 effects.push(E::HandleGlassesTransition {
                     next: report.state,
                     connector: report.connector.clone(),
                     now: app.now,
                 });
-            } else if !app.routing_in_flight
+            } else if app.routing_in_flight == 0
                 && previous.is_some()
                 && !was_running
                 && running
                 && report.state != GlassesState::NotConnected
                 && app.glasses_page.auto_prefs.auto_route_display
             {
-                app.routing_in_flight = true;
+                app.routing_in_flight = app.routing_in_flight.saturating_add(1);
                 app.route_watch_until = app.now.saturating_add(POST_LAUNCH_ROUTE_WATCH_SECS);
                 effects.push(E::RouteActiveWindow {
                     glasses: report.state,
@@ -784,7 +787,7 @@ pub fn update(app: &mut App, message: Message) -> Vec<Effect> {
             vec![]
         }
         Message::TransitionDone(Ok(outcome)) => {
-            app.routing_in_flight = false;
+            app.routing_in_flight = app.routing_in_flight.saturating_sub(1);
             let deferred = app.pending_transition_notify.take();
             let mut effects = Vec::new();
             match &outcome {
@@ -845,7 +848,14 @@ pub fn update(app: &mut App, message: Message) -> Vec<Effect> {
                     app.relaunch_target = None;
                 }
             }
-            if let Some(notice) = desktop::format_transition_notice(&outcome) {
+            if let Some(notice) = desktop::format_transition_notice(&outcome).or_else(|| {
+                let (_, was_run) = deferred?;
+                if !was_run {
+                    return None;
+                }
+                let next = app.glasses?;
+                Some(desktop::mid_game_mode_change_notice(next).to_string())
+            }) {
                 app.glasses_notice = Some(notice);
             }
             if app.notifications_enabled {
@@ -861,8 +871,14 @@ pub fn update(app: &mut App, message: Message) -> Vec<Effect> {
             effects
         }
         Message::TransitionDone(Err(_)) => {
-            app.routing_in_flight = false;
+            app.routing_in_flight = app.routing_in_flight.saturating_sub(1);
             if let Some((prev, was_run)) = app.pending_transition_notify.take() {
+                if was_run {
+                    if let Some(next) = app.glasses {
+                        app.glasses_notice =
+                            Some(desktop::mid_game_mode_change_notice(next).to_string());
+                    }
+                }
                 if app.notifications_enabled {
                     if let Some(next) = app.glasses {
                         if let Some(n) = desktop::transition_notification(prev, next, was_run) {
@@ -874,14 +890,21 @@ pub fn update(app: &mut App, message: Message) -> Vec<Effect> {
             vec![]
         }
         Message::RouteWindowDone => {
-            app.routing_in_flight = false;
+            app.routing_in_flight = app.routing_in_flight.saturating_sub(1);
+            vec![]
+        }
+        Message::Active3dSynced(active_key) => {
+            if app.glasses == Some(GlassesState::ThreeD) || app.glasses.is_none() {
+                app.games.active_3d_store_key = active_key;
+            }
             vec![]
         }
         Message::GameLaunched {
             three_d,
+            standby,
             result: Ok(game_name),
         } => {
-            let msg = desktop::format_launch_started(&game_name, three_d);
+            let msg = desktop::format_app_launch_started(&game_name, three_d, standby);
             app.games.note = Some(msg.clone());
             app.glasses_notice = Some(msg);
             app.relaunch_target = None;
