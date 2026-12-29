@@ -43,6 +43,13 @@ use std::process::Command;
 /// # Errors
 /// Returns [`io::ErrorKind::InvalidInput`] (`"no game command"`) when `argv` is empty, or the
 /// underlying OS error if the target program cannot be executed.
+/// Returns any trailing route arguments appended onto `spec.argv` past the caller's original
+/// `orig_len` `OsString` command slice (e.g. `-emulatestereo -windowed -ResX=3840 -ResY=1080` or
+/// `-noborder`), or `&[]` for flat and path-error fallback launches.
+fn extra_route_args(orig_len: usize, spec: &ExecSpec) -> &[String] {
+    spec.argv.get(orig_len..).unwrap_or(&[])
+}
+
 fn exec(argv: &[OsString], spec: &ExecSpec) -> io::Result<i32> {
     let Some((program, rest)) = argv.split_first() else {
         return Err(io::Error::new(
@@ -51,7 +58,10 @@ fn exec(argv: &[OsString], spec: &ExecSpec) -> io::Result<i32> {
         ));
     };
     let mut command = Command::new(program);
-    command.args(rest).envs(spec.env.iter().cloned());
+    command
+        .args(rest)
+        .args(extra_route_args(argv.len(), spec))
+        .envs(spec.env.iter().cloned());
     for key in &spec.unset {
         command.env_remove(key);
     }
@@ -113,5 +123,49 @@ fn main() {
             eprintln!("flat3d-run: {error}");
             std::process::exit(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extra_route_args_forwards_route_flags_and_handles_flat_and_fallback_specs() {
+        let routed = ExecSpec {
+            argv: vec![
+                "reaper".into(),
+                "SteamLaunch".into(),
+                "--".into(),
+                "proton".into(),
+                "waitforexitandrun".into(),
+                "Game.exe".into(),
+                "-emulatestereo".into(),
+                "-windowed".into(),
+                "-ResX=1920".into(),
+                "-ResY=1080".into(),
+                "-noborder".into(),
+            ],
+            env: Vec::new(),
+            unset: Vec::new(),
+        };
+        assert_eq!(
+            extra_route_args(6, &routed),
+            &[
+                "-emulatestereo".to_string(),
+                "-windowed".to_string(),
+                "-ResX=1920".to_string(),
+                "-ResY=1080".to_string(),
+                "-noborder".to_string(),
+            ]
+        );
+        assert!(extra_route_args(11, &routed).is_empty());
+
+        let fallback = ExecSpec {
+            argv: Vec::new(),
+            env: Vec::new(),
+            unset: Vec::new(),
+        };
+        assert!(extra_route_args(6, &fallback).is_empty());
     }
 }

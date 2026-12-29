@@ -274,9 +274,19 @@ pub fn format_transition_notice(
         } => Some(format!(
             "Switched {game_name} live into Full-SBS 3D (3840x1080) on Xreal ({output_name})."
         )),
-        O::NeedsRelaunchForFullSbs { game_name, .. } => Some(format!(
-            "{game_name} was started without a standby stereo hook. Click Relaunch in 3D to restart in Full-SBS."
-        )),
+        O::NeedsRelaunchForFullSbs {
+            store_key,
+            game_name,
+            ..
+        } => Some(if store_key.is_some() {
+            format!(
+                "{game_name} was started without a standby stereo hook. Click Relaunch in 3D to restart in Full-SBS."
+            )
+        } else {
+            format!(
+                "{game_name} was started without a stereo hook. Restart Steam and the game to play in Full-SBS 3D."
+            )
+        }),
         O::AutoLaunchedFullSbs { game_name, .. } => Some(format!(
             "Xreal switched to Full-SBS — launching {game_name} in Full-SBS 3D (3840x1080)."
         )),
