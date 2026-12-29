@@ -27,11 +27,18 @@ use std::ffi::OsString;
 use std::io;
 use std::process::Command;
 
+/// Returns any trailing route arguments appended onto `spec.argv` past the caller's original
+/// `orig_len` `OsString` command slice (e.g. `-emulatestereo -windowed -ResX=3840 -ResY=1080` or
+/// `-noborder`), or `&[]` for flat and path-error fallback launches.
+fn extra_route_args(orig_len: usize, spec: &ExecSpec) -> &[String] {
+    spec.argv.get(orig_len..).unwrap_or(&[])
+}
+
 /// Execute the target game command `argv` with environment mutations from `spec`.
 ///
-/// Splits `argv` into the executable (`argv[0]`) and trailing arguments (`argv[1..]`), overlays
-/// every `(key, value)` pair in `spec.env` onto the inherited process environment, and removes
-/// every variable listed in `spec.unset`.
+/// Splits `argv` into the executable (`argv[0]`) and trailing arguments (`argv[1..]`), appends any
+/// extra route arguments from `spec.argv`, overlays every `(key, value)` pair in `spec.env` onto
+/// the inherited process environment, and removes every variable listed in `spec.unset`.
 ///
 /// # Why In-Place Exec on Unix
 /// On Unix platforms (`#[cfg(unix)]`), this calls `CommandExt::exec()` to replace the current
@@ -43,13 +50,6 @@ use std::process::Command;
 /// # Errors
 /// Returns [`io::ErrorKind::InvalidInput`] (`"no game command"`) when `argv` is empty, or the
 /// underlying OS error if the target program cannot be executed.
-/// Returns any trailing route arguments appended onto `spec.argv` past the caller's original
-/// `orig_len` `OsString` command slice (e.g. `-emulatestereo -windowed -ResX=3840 -ResY=1080` or
-/// `-noborder`), or `&[]` for flat and path-error fallback launches.
-fn extra_route_args(orig_len: usize, spec: &ExecSpec) -> &[String] {
-    spec.argv.get(orig_len..).unwrap_or(&[])
-}
-
 fn exec(argv: &[OsString], spec: &ExecSpec) -> io::Result<i32> {
     let Some((program, rest)) = argv.split_first() else {
         return Err(io::Error::new(
